@@ -258,10 +258,11 @@ test('local content archive searches and opens full text with R2 files through i
  }finally{dom.window.close();}
  const detail=new JSDOM(await readFile('public/mirror.html','utf8'),{url:'https://nounarchive.test/mirror.html?q=course&category=Study%20materials&files=1&id='+id,runScripts:'outside-only'});
  try{
-  const w=detail.window;w.fetch=async()=>({ok:true,json:async()=>({id,title:'Course materials and past questions',description:'A local study guide.',content:'Full study guide text. <script>must remain text only</script>',metadata:{category:'Study materials'},assets:[{id:asset,fileName:'past-question.pdf',contentType:'application/pdf',byteSize:1024,downloadUrl:'/api/content/assets/'+asset}]})});
+  const w=detail.window;w.fetch=async()=>({ok:true,json:async()=>({id,title:'Course materials and past questions',description:'A local study guide.',content:'Full study guide text. <script>must remain text only</script>',metadata:{category:'Study materials',path:'/courses/abc101',folder:'/courses'},assets:[{id:asset,fileName:'past-question.pdf',contentType:'application/pdf',byteSize:1024,folder:'/files',downloadUrl:'/api/content/assets/'+asset}]})});
   w.eval(await readFile('public/mirror.js','utf8'));await new Promise(resolve=>setTimeout(resolve,15));
   const d=w.document;assert.equal(d.getElementById('mirror-detail').hidden,false);assert.equal(d.getElementById('detail-title').textContent,'Course materials and past questions');
   const backLink=new URL(d.querySelector('.mirror-back').href,w.location.origin);assert.equal(backLink.pathname,'/mirror.html');assert.equal(backLink.searchParams.get('q'),'course');assert.equal(backLink.searchParams.get('files'),'1');
+  assert.match(d.getElementById('detail-meta').textContent,/Folder \/courses/);assert.match(d.getElementById('detail-meta').textContent,/Path \/courses\/abc101/);assert.match(d.querySelector('.mirror-asset').textContent,/Folder \/files/);
   assert.equal(d.querySelectorAll('#detail-content script').length,0);assert.match(d.getElementById('detail-content').textContent,/must remain text only/);
   assert.equal(d.querySelector('.mirror-asset').getAttribute('href'),'/api/content/assets/'+asset);
   assert.doesNotMatch(d.body.textContent,/BBCNOUN|NOUN Update|Puredu|source tag/i);

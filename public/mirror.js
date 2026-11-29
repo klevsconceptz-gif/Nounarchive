@@ -105,12 +105,14 @@
     $('detail-description').textContent = document.description || '';
     const published = dateLabel(document.publishedAt);
     const modified = dateLabel(document.modifiedAt);
-    $('detail-meta').textContent = [published ? `Published ${published}` : '', modified ? `Updated ${modified}` : ''].filter(Boolean).join(' · ');
+    const folder = document.metadata?.folder || '';
+    const path = document.metadata?.path || '';
+    $('detail-meta').textContent = [published ? `Published ${published}` : '', modified ? `Updated ${modified}` : '', folder ? `Folder ${folder}` : '', path ? `Path ${path}` : ''].filter(Boolean).join(' · ');
     $('detail-content').textContent = document.content || '';
     const assets = Array.isArray(document.assets) ? document.assets.filter(asset => /^[a-f0-9]{32}$/i.test(asset.id || '')) : [];
     if (assets.length) {
       $('detail-assets').hidden = false;
-      $('detail-asset-list').innerHTML = assets.map(asset => `<a class="mirror-asset" href="/api/content/assets/${encodeURIComponent(asset.id)}"><span aria-hidden="true">↓</span><span><strong>${escape(asset.fileName || 'Study file')}</strong><small>${escape(asset.contentType || 'Download')}${Number.isFinite(Number(asset.byteSize)) && Number(asset.byteSize) > 0 ? ` · ${(Number(asset.byteSize) / 1048576).toFixed(1)} MB` : ''}</small></span></a>`).join('');
+      $('detail-asset-list').innerHTML = assets.map(asset => `<a class="mirror-asset" href="/api/content/assets/${encodeURIComponent(asset.id)}"><span aria-hidden="true">↓</span><span><strong>${escape(asset.fileName || 'Study file')}</strong><small>${escape(asset.contentType || 'Download')}${Number.isFinite(Number(asset.byteSize)) && Number(asset.byteSize) > 0 ? ` · ${(Number(asset.byteSize) / 1048576).toFixed(1)} MB` : ''}${asset.folder ? ` · Folder ${escape(asset.folder)}` : ''}</small></span></a>`).join('');
     }
     updateUrl(id);
   }
