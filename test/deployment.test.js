@@ -90,9 +90,9 @@ test('Cloudflare targets redact query strings, persist invocation logs, and enab
  }
 });
 
-test('deployment accepts a generic repository admin hash with the legacy secret as fallback',async()=>{
+test('deployment accepts the production admin-hash variable with the legacy secret as fallback',async()=>{
  const workflow=parse(await readFile('.github/workflows/deploy-cloudflare.yml','utf8'));
  const steps=workflow.jobs.deploy.steps.filter(step=>step.env?.ADMIN_PASSWORD_HASH);
  assert.equal(steps.length,3);
- for(const step of steps)assert.equal(step.env.ADMIN_PASSWORD_HASH,'${{ secrets.Admin_password_hash || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}');
+ for(const step of steps)assert.equal(step.env.ADMIN_PASSWORD_HASH,'${{ vars.Admin_password_hash || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}');
 });

@@ -3,9 +3,10 @@ import * as cheerio from 'cheerio';
 import {XMLParser} from 'fast-xml-parser';
 import {sources} from '../aggregator.js';
 
-const PAGE_LIMIT=30;
-const SITEMAP_LIMIT=8;
-const ASSET_LIMIT=8;
+const PAGE_LIMIT=60;
+const SITEMAP_LIMIT=16;
+const ASSET_LIMIT=24;
+const ASSET_REFRESH_LIMIT=4;
 const HTML_LIMIT=3_000_000;
 const SITEMAP_BYTE_LIMIT=6_000_000;
 const FILE_LIMIT=100_000_000;
@@ -23,6 +24,7 @@ const CONTENT_TYPES={
  rtf:'application/rtf',odt:'application/vnd.oasis.opendocument.text',ods:'application/vnd.oasis.opendocument.spreadsheet',csv:'text/csv',txt:'text/plain'
 };
 const SAFE_CONTENT_TYPES=new Set(Object.values(CONTENT_TYPES).concat(['application/x-zip-compressed','application/octet-stream']));
+const PRIVATE_PATH=/(?:^|\/)(?:wp-admin|wp-login\.php|xmlrpc\.php|login|logout|register|signup|account|dashboard|student-portal|portal|results?(?:[-_]?(?:checker|lookup|portal))?|check[-_]result|checker)(?:\.php)?(?:\/|$)/i;
 const parser=new XMLParser({ignoreAttributes:false,trimValues:true,processEntities:false});
 const statement=(env,sql,...values)=>env.DB.prepare(sql).bind(...values);
 const records=async(env,sql,...values)=>(await statement(env,sql,...values).all()).results;
@@ -35,7 +37,13 @@ function hostsFor(source){
  return new Set([host,host.startsWith('www.')?host.slice(4):`www.${host}`,...extra]);
 }
 function blockedPath(path){
- return /(?:^|\/)(?:wp-admin|wp-login\.php|xmlrpc\.php|login|logout|register|signup|account|dashboard|student-portal|portal|results?(?:[-_]?(?:checker|lookup|portal))?|check[-_]result|checker)(?:\.php)?(?:\/|$)/i.test(path);
+ let decoded=String(path);try{decoded=decodeURIComponent(decoded);}catch{}
+ const privateRoute=PRIVATE_PATH.test(path)||PRIVATE_PATH.test(decoded);
+ let label=decoded;
+ label=label.replace(/[_-]+/g,' ').replaceAll('/',' ').toLowerCase();
+ const personalRecord=/\b(?:graduation|graduate|convocation)\s+(?:list|records?)\b|\b(?:student|matric(?:ulation)?)\s+(?:results?|records?|list)\b|\b(?:results?|grades?)\s+(?:lists?|sheets?|records?)\b|\bnames?\s+(?:removed|omitted)\s+from\s+(?:the\s+)?(?:graduation|graduate)\s+list\b|\b(?:exam(?:ination)?\s+)?malpractice\s+(?:list|records?)\b/i.test(label);
+ const resultFile=/(?:^|\s)(?:student\s+)?results?(?:\s+[a-z0-9(). ]+)?\.[a-z0-9]{1,8}$/i.test(label);
+ return privateRoute||personalRecord||resultFile;
 }
 function removeTracking(url){
  for(const key of [...url.searchParams.keys()])if(/^(utm_.+|fbclid|gclid|mc_cid|mc_eid|ref|source)$/i.test(key))url.searchParams.delete(key);
@@ -190,6 +198,16 @@ async function queueState(env,source,url,kind,state,error=''){
  const now=new Date().toISOString();
  await statement(env,'UPDATE mirror_crawl_queue SET state=?,attempts=attempts+1,last_error=?,updated_at=? WHERE source=? AND url=? AND kind=?',state,String(error).slice(0,500),now,source.id,url,kind).run();
 }
+async function discardMirroredAsset(env,source,url){
+ const existing=await statement(env,'SELECT id,object_key,document_id FROM mirror_assets WHERE source=? AND source_url=?',source.id,url).first();
+ if(!existing)return;
+ if(env.CONTENT)await env.CONTENT.delete(existing.object_key);
+ await statement(env,'DELETE FROM mirror_assets WHERE id=?',existing.id).run();
+ const document=existing.document_id?await statement(env,'SELECT metadata FROM mirror_documents WHERE id=?',existing.document_id).first():null;
+ const remaining=existing.document_id?await statement(env,'SELECT count(*) AS total FROM mirror_assets WHERE document_id=?',existing.document_id).first():null;
+ let assetOnly=false;try{assetOnly=JSON.parse(document?.metadata||'{}').assetOnly===true;}catch{}
+ if(document&&assetOnly&&!Number(remaining?.total))await statement(env,'DELETE FROM mirror_documents WHERE id=?',existing.document_id).run();
+}
 async function storePage(env,source,url,html){
  const parsed=extractDocument(html,source,url);
  const now=new Date().toISOString();
@@ -236,7 +254,14 @@ async function processPage(env,source,row){
 async function processAsset(env,source,row){
  if(!env.CONTENT)return false;
  const {response,url}=await fetchSameOrigin(source,row.url,FILE_LIMIT);
- const name=responsePathName(response.headers,url),mime=mimeFor(response.headers,name);
+ const name=responsePathName(response.headers,url);
+ if(blockedPath('/'+name)){
+  if(response.body)await response.body.cancel().catch(()=>{});
+  await discardMirroredAsset(env,source,url);
+  await queueState(env,source,row.url,'asset','done','Skipped a file name that indicates personal student records.');
+  return false;
+ }
+ const mime=mimeFor(response.headers,name);
  if(!mime)throw new Error('File type is not permitted for local storage.');
  const sizeHeader=Number(response.headers.get('content-length'));
  if(Number.isFinite(sizeHeader)&&sizeHeader>FILE_LIMIT){await response.body?.cancel();throw new Error('File exceeds the local storage size limit.');}
@@ -281,7 +306,8 @@ async function processAsset(env,source,row){
  return true;
 }
 async function processBatch(env,source,kind,limit,handler,concurrency=3){
- const queue=await records(env,'SELECT source,url,kind,source_updated_at,parent_url FROM mirror_crawl_queue WHERE source=? AND kind=? AND state=\'pending\' ORDER BY COALESCE(source_updated_at,discovered_at) DESC,discovered_at DESC LIMIT ?',source.id,kind,limit);
+ const ordering=kind==='asset'?'COALESCE(source_updated_at,discovered_at) ASC,discovered_at ASC':'COALESCE(source_updated_at,discovered_at) DESC,discovered_at DESC';
+ const queue=await records(env,`SELECT source,url,kind,source_updated_at,parent_url FROM mirror_crawl_queue WHERE source=? AND kind=? AND state='pending' ORDER BY ${ordering} LIMIT ?`,source.id,kind,limit);
  for(let index=0;index<queue.length;index+=concurrency){
   await Promise.all(queue.slice(index,index+concurrency).map(async row=>{
    try{await handler(env,source,row);}
@@ -313,6 +339,10 @@ async function prepareSource(env,source){
  await statement(env,"UPDATE mirror_crawl_queue SET state='pending',attempts=0,last_error=NULL,updated_at=? WHERE source=? AND kind='sitemap' AND state='done' AND updated_at<?",nowIso,source.id,staleCutoff).run();
  await statement(env,`UPDATE mirror_crawl_queue SET state='pending',attempts=0,last_error=NULL,updated_at=? WHERE source=? AND kind='page' AND state='done' AND url IN
   (SELECT url FROM mirror_crawl_queue WHERE source=? AND kind='page' AND state='done' AND updated_at<? ORDER BY updated_at LIMIT ?)`,nowIso,source.id,source.id,staleCutoff,Math.max(4,Math.floor(PAGE_LIMIT/3))).run();
+ // Refresh a small rotation of completed files as well as discovering new ones.
+ // This keeps the daily crawl moving without redownloading the entire archive.
+ await statement(env,`UPDATE mirror_crawl_queue SET state='pending',attempts=0,last_error=NULL,updated_at=? WHERE source=? AND kind='asset' AND state='done' AND url IN
+  (SELECT url FROM mirror_crawl_queue WHERE source=? AND kind='asset' AND state='done' AND updated_at<? ORDER BY updated_at LIMIT ?)`,nowIso,source.id,source.id,staleCutoff,ASSET_REFRESH_LIMIT).run();
  await statement(env,`UPDATE mirror_crawl_queue SET state='pending',attempts=0,last_error=NULL,updated_at=? WHERE source=? AND kind='page' AND state='error' AND updated_at<?`,nowIso,source.id,staleCutoff).run();
  await statement(env,`UPDATE mirror_crawl_queue SET state='pending',attempts=0,last_error=NULL,updated_at=? WHERE source=? AND kind='asset' AND state='error' AND updated_at<?`,nowIso,source.id,staleCutoff).run();
 }

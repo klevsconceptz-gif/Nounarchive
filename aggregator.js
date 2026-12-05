@@ -8,18 +8,55 @@ export const sources = [
     // Courseware is published on this specific BBCNOUN subdomain. Keep the
     // allowlist exact; do not implicitly trust every subdomain or file host.
     mirrorHosts: ['e-courseware.bbcnoun.com.ng'],
-    mirrorStartUrls: ['https://bbcnoun.com.ng/noun-past-questions/', 'https://e-courseware.bbcnoun.com.ng/']
+    mirrorStartUrls: [
+      'https://bbcnoun.com.ng/noun-past-questions/',
+      'https://bbcnoun.com.ng/category/past-questions/e-exam-past-questions',
+      'https://bbcnoun.com.ng/how-to-download-noun-course-materials/',
+      'https://e-courseware.bbcnoun.com.ng/'
+    ]
   },
   {
     id: 'nounupdate', name: 'NOUN Update', url: 'https://nounupdate.com/', endpoints: ['https://nounupdate.com/news/'],
-    mirrorStartUrls: ['https://nounupdate.com/courses/', 'https://nounupdate.com/past-questions']
+    mirrorStartUrls: [
+      'https://nounupdate.com/courses/',
+      'https://nounupdate.com/past-questions',
+      'https://nounupdate.com/tma-archive',
+      'https://nounupdate.com/mock',
+      'https://nounupdate.com/exam-summary',
+      'https://nounupdate.com/study-hub',
+      'https://nounupdate.com/course-materials',
+      'https://nounupdate.com/course/summary.php',
+      'https://nounupdate.com/exam-practice.html',
+      'https://nounupdate.com/courses/COS101'
+    ]
   },
-  { id: 'puredu', name: 'Puredu', url: 'https://puredu.net/', endpoints: ['https://puredu.net/'] }
+  {
+    id: 'puredu', name: 'Puredu', url: 'https://puredu.net/', endpoints: ['https://puredu.net/'],
+    mirrorStartUrls: [
+      'https://puredu.net/noun-e-courseware',
+      'https://puredu.net/noun-past-questions',
+      'https://puredu.net/noun-file-cabinet',
+      'https://puredu.net/noun-e-exam-revision-pack',
+      'https://puredu.net/noun-personalised-exam-table',
+      'https://puredu.net/noun-e-project-slip',
+      'https://puredu.net/noun-e-seminar-slip',
+      'https://puredu.net/noun-course-summary-request',
+      'https://puredu.net/noun-fee-checker'
+    ]
+  }
 ];
 
 // These pages are read by the server-side daily collector. Their original URLs
 // stay in the archive as metadata; the browser only receives Nounarchive routes.
-export const resourceSources = sources.filter(source => source.id !== 'puredu').map(({ id, name, url }) => ({ id, name, url, endpoints: [url], allowExternalResources: id === 'bbcnoun' }));
+// External destinations stay metadata only and never become visitor redirects.
+export const resourceSources = sources.map(({ id, name, url, mirrorStartUrls = [], mirrorHosts = [] }) => ({
+  id,
+  name,
+  url,
+  mirrorHosts,
+  endpoints: [...new Set([url, ...mirrorStartUrls])],
+  allowExternalResources: id === 'bbcnoun'
+}));
 
 export function clean(value = '') {
   return cheerio.load(String(value)).text().replace(/\s+/g, ' ').trim();
@@ -146,7 +183,7 @@ export async function collect(source, fetcher = fetch) {
   throw new Error(failures.join('; ') || 'No source endpoints configured.');
 }
 
-const resourceTerms = /result|cgpa|grade|graduat|convocation|fee|timetable|calendar|course|summary|past question|tma|exam|study planner|study hub|eligib|admission|programme|program|study cent|scholarship|career|internship|project|seminar|business plan|plagiarism|turnitin|dashboard|resource cent|student guide|glossary|faq|file resiz|faculty|faculties|support|learning tool|download|practice|tutor|coach|success hub/i;
+const resourceTerms = /result|cgpa|grade|graduat|convocation|fee|timetable|calendar|course|summary|past question|tma|exam|study planner|study hub|eligib|admission|programme|program|study cent|scholarship|career|internship|project|seminar|business plan|plagiarism|turnitin|dashboard|resource cent|student guide|glossary|faq|file resiz|file cabinet|cabinet|faculty|faculties|support|learning tool|download|practice|tutor|coach|success hub|e-courseware|courseware|mock|quiz|revision pack|slip/i;
 const resourceCategory = title => {
   if (/result|cgpa|grade|graduat|convocation|fee|calendar/i.test(title)) return 'Academics & results';
   if (/admission|eligib|programme|program|study cent|facult|faculty/i.test(title)) return 'Admissions';
@@ -160,9 +197,9 @@ const resourceTool = title => {
   if (/result|cgpa|grade|graduat|convocation|analytics/i.test(title)) return 'grades';
   if (/fee|budget/i.test(title)) return 'budget';
   if (/timetable|calendar/i.test(title)) return 'timetable';
-  if (/course material|courseware|library/i.test(title)) return 'library';
+  if (/course material|courseware|library|files? cabinet|cabinet/i.test(title)) return 'library';
   if (/summary|student guide|tutor/i.test(title)) return 'notes';
-  if (/past question|tma|exam|quiz|coach|practice/i.test(title)) return 'practice';
+  if (/past question|tma|exam|quiz|coach|practice|mock|revision pack/i.test(title)) return 'practice';
   if (/admission|eligib|programme|program|study cent|faculty|faculties/i.test(title)) return 'admissions';
   if (/scholarship|career|internship|opportunit/i.test(title)) return 'opportunities';
   if (/project|seminar|business plan|topic/i.test(title)) return 'project';
@@ -197,9 +234,11 @@ function resourceId(source, url) {
   return `${source.id}-${createHash('sha256').update(url).digest('hex').slice(0, 14)}`;
 }
 
-export function parseResourcePage(html, source) {
+export function parseResourcePage(html, source, baseUrl = source.url) {
   const $ = cheerio.load(html);
   const found = new Map();
+  const internalOrigins = new Set([new URL(source.url).origin, new URL(baseUrl).origin]);
+  for (const host of source.mirrorHosts || []) if (typeof host === 'string') internalOrigins.add(`https://${host.toLowerCase()}`);
   $('a[href]').each((_, el) => {
     const a = $(el);
     const title = clean(a.text() || a.attr('aria-label') || a.attr('title') || '');
@@ -207,8 +246,8 @@ export function parseResourcePage(html, source) {
     if (!href || title.length < 3 || title.length > 100 || !resourceTerms.test(title)) return;
     if (/^(read|view|browse|open|learn|more|home|back|contact|sign in|login|register|download)(?:\b|$)/i.test(title)) return;
     let url;
-    try { url = new URL(href, source.url); } catch { return; }
-    const sameOrigin = url.origin === new URL(source.url).origin;
+    try { url = new URL(href, baseUrl); } catch { return; }
+    const sameOrigin = internalOrigins.has(url.origin);
     if (url.protocol !== 'https:' || (!sameOrigin && !source.allowExternalResources) || url.username || url.password) return;
     if (source.id === 'puredu' && /\/(?:post|posts|news|category|tag)\//i.test(url.pathname)) return;
     if (source.id === 'nounupdate' && /\/(?:news|post)\//i.test(url.pathname)) return;
@@ -233,15 +272,16 @@ export function parseResourcePage(html, source) {
 
 export async function collectResources(source, fetcher = fetch) {
   const failures = [];
-  for (const endpoint of source.endpoints) {
+  const found = new Map();
+  const endpoints = [...new Set(source.endpoints?.length ? source.endpoints : [source.url])];
+  for (const endpoint of endpoints) {
     try {
       const text = await fetchSource(endpoint, 0, fetcher);
-      const entries = parseResourcePage(text, source);
-      if (entries.length) return entries;
-      failures.push('No resource tools found. The source page may have changed.');
+      for (const entry of parseResourcePage(text, source, endpoint)) found.set(entry.id, entry);
     } catch (error) {
       failures.push(error.message);
     }
   }
-  throw new Error(failures.join('; ') || 'No resource endpoints configured.');
+  if (found.size) return [...found.values()];
+  throw new Error(failures.join('; ') || 'No resource tools found. The source pages may have changed.');
 }

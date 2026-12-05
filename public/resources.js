@@ -35,9 +35,14 @@
 
   function archiveSearchHref(item) {
     const text = `${item.id || ''} ${item.title || ''}`.toLowerCase();
-    const query = /past[-\s]?questions?/.test(text) ? 'past question' : /course|courseware|study material/.test(text) ? 'course' : '';
+    const params = new URLSearchParams({files:'1'});
+    if (/file[-\s]?cabinet/.test(text)) return `/mirror.html?${params.toString()}`;
+    const query = /past[-\s]?(?:questions?|examination questions?)/.test(text)
+      ? 'past question'
+      : /course[-\s]?(?:materials?|material|ware)|e-courseware|study materials?/.test(text) ? 'course' : '';
     if (!query) return '';
-    const params = new URLSearchParams({category:'Study materials',q:query,files:'1'});
+    params.set('category','Study materials');
+    params.set('q',query);
     return `/mirror.html?${params.toString()}`;
   }
 

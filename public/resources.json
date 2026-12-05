@@ -547,5 +547,86 @@
     "source": "BBCNOUN",
     "localTool": "project",
     "description": "Draft a seminar outline and organise milestones in this browser."
+  },
+  {
+    "id": "puredu-course-materials",
+    "title": "Course Materials & e-Courseware",
+    "category": "Study & examinations",
+    "url": "https://puredu.net/noun-e-courseware",
+    "source": "Puredu",
+    "localTool": "library",
+    "description": "Search locally mirrored course files and keep your personal course notes in one place."
+  },
+  {
+    "id": "puredu-past-questions",
+    "title": "Past Questions & Exam Practice",
+    "category": "Study & examinations",
+    "url": "https://puredu.net/noun-past-questions",
+    "source": "Puredu",
+    "localTool": "practice",
+    "description": "Search locally available revision files or build a private practice set from your own questions."
+  },
+  {
+    "id": "puredu-file-cabinet",
+    "title": "Study File Cabinet",
+    "category": "Study & examinations",
+    "url": "https://puredu.net/noun-file-cabinet",
+    "source": "Puredu",
+    "localTool": "library",
+    "description": "Browse indexed public study documents and supported downloads in the Nounarchive collection."
+  },
+  {
+    "id": "puredu-e-exam-pack",
+    "title": "E-Exam Revision Pack",
+    "category": "Study & examinations",
+    "url": "https://puredu.net/noun-e-exam-revision-pack",
+    "source": "Puredu",
+    "localTool": "practice",
+    "description": "Organise revision tasks and create your own timed practice set."
+  },
+  {
+    "id": "puredu-course-summary",
+    "title": "Course Summary Workspace",
+    "category": "Study & examinations",
+    "url": "https://puredu.net/noun-course-summary-request",
+    "source": "Puredu",
+    "localTool": "notes",
+    "description": "Write and save your own course summaries and study notes in this browser."
+  },
+  {
+    "id": "puredu-exam-timetable",
+    "title": "Personalised Exam Timetable",
+    "category": "Study & examinations",
+    "url": "https://puredu.net/noun-personalised-exam-table",
+    "source": "Puredu",
+    "localTool": "timetable",
+    "description": "Build a personal exam calendar from the course codes and dates you enter."
+  },
+  {
+    "id": "puredu-project-slip",
+    "title": "Project Planning Workspace",
+    "category": "Projects & career",
+    "url": "https://puredu.net/noun-e-project-slip",
+    "source": "Puredu",
+    "localTool": "project",
+    "description": "Create project-topic ideas and an editable outline locally."
+  },
+  {
+    "id": "puredu-seminar-slip",
+    "title": "Seminar Planning Workspace",
+    "category": "Projects & career",
+    "url": "https://puredu.net/noun-e-seminar-slip",
+    "source": "Puredu",
+    "localTool": "project",
+    "description": "Draft seminar-topic ideas and keep a personal planning outline locally."
+  },
+  {
+    "id": "puredu-fee-planner",
+    "title": "Semester Cost Planner",
+    "category": "Academics & results",
+    "url": "https://puredu.net/noun-fee-checker",
+    "source": "Puredu",
+    "localTool": "budget",
+    "description": "Estimate costs using amounts you enter; no payment, student login, or external result lookup is used."
   }
 ]
