@@ -126,12 +126,19 @@ function publicMirrorPath(value){
  if(typeof value!=='string')return '';
  const path=value.split(/[?#]/,1)[0];
  if(!path.startsWith('/')||path.startsWith('//')||path.includes('\\')||path.length>500||path.split('/').some(segment=>segment==='.'||segment==='..'))return '';
+ try{const decoded=decodeURIComponent(path);if(decoded.startsWith('//')||decoded.includes('\\')||decoded.split('/').some(segment=>segment==='.'||segment==='..'))return '';}catch{return '';}
  return path;
 }
 function publicMirrorFolder(path){
  if(!path)return '';
  const segments=path.split('/').filter(Boolean);
  return segments.length>1?'/'+segments.slice(0,-1).join('/'):'/';
+}
+function publicMirrorFolderChain(path){
+ const safe=publicMirrorPath(path);if(!safe)return [];
+ const parts=safe.split('/').filter(Boolean).slice(0,-1),folders=['/'];
+ for(let index=1;index<=parts.length;index++)folders.push('/'+parts.slice(0,index).join('/'));
+ return [...new Set(folders)];
 }
 function publicMirrorMetadata(value){
  try{const metadata=JSON.parse(value||'{}'),path=publicMirrorPath(metadata.path);return {category:typeof metadata.category==='string'?metadata.category:'Student information',author:typeof metadata.author==='string'?metadata.author:'',section:typeof metadata.section==='string'?metadata.section:'',language:typeof metadata.language==='string'?metadata.language:'',path,folder:publicMirrorFolder(path),tags:Array.isArray(metadata.tags)?metadata.tags.filter(item=>typeof item==='string').slice(0,30):[],keywords:Array.isArray(metadata.keywords)?metadata.keywords.filter(item=>typeof item==='string').slice(0,30):[],headings:Array.isArray(metadata.headings)?metadata.headings.filter(item=>typeof item==='string').slice(0,80):[]};}
@@ -141,6 +148,23 @@ function publicAssetLocation(value){
  try{const path=publicMirrorPath(JSON.parse(value||'{}').sourcePath);return {path,folder:publicMirrorFolder(path)};}
  catch{return {path:'',folder:''};}
 }
+api.get('/api/content/folders',async c=>{
+ const [documentPaths,assetPaths]=await Promise.all([
+  records(c.env,"SELECT json_extract(metadata,'$.path') AS path FROM mirror_documents WHERE json_valid(metadata) AND json_extract(metadata,'$.path') IS NOT NULL LIMIT 10000"),
+  records(c.env,"SELECT json_extract(metadata,'$.sourcePath') AS path FROM mirror_assets WHERE json_valid(metadata) AND json_extract(metadata,'$.sourcePath') IS NOT NULL LIMIT 10000")
+ ]);
+ const folders=new Map();
+ const add=(path,kind)=>{
+  for(const folder of publicMirrorFolderChain(path)){
+   if(!folders.has(folder))folders.set(folder,{path:folder,documentCount:0,fileCount:0});
+   folders.get(folder)[kind]++;
+  }
+ };
+ for(const row of documentPaths)add(row.path,'documentCount');
+ for(const row of assetPaths)add(row.path,'fileCount');
+ const items=[...folders.values()].sort((a,b)=>a.path.localeCompare(b.path));
+ return c.json({items,limited:documentPaths.length===10000||assetPaths.length===10000});
+});
 api.get('/api/content',async c=>{
  const rawQuery=(c.req.query('q')||'').trim();
  if(rawQuery.length>160)return c.json({error:'Search text must be 160 characters or fewer.'},400);
@@ -148,11 +172,24 @@ api.get('/api/content',async c=>{
  const limit=Number.isInteger(limitValue)?Math.min(50,Math.max(1,limitValue)):24;
  const offset=Number.isSafeInteger(offsetValue)?Math.min(1000000,Math.max(0,offsetValue)):0;
  const rawCategory=(c.req.query('category')||'').trim().slice(0,80);
+ const rawFolder=(c.req.query('folder')||'').trim();
+ if(rawFolder.length>500)return c.json({error:'Folder path must be 500 characters or fewer.'},400);
+ const folder=rawFolder?publicMirrorPath(rawFolder):'';
+ if(rawFolder&&(!folder||folder!==rawFolder))return c.json({error:'This folder path is unavailable.'},400);
  const filesOnly=c.req.query('files')==='1';
  const allowedCategories=new Set(['Study materials','Admissions','Academics','News & notices','Student information']);
  const conditions=[],params=[];
  if(rawQuery){const normalized=rawQuery.toLowerCase().replace(/[\\%_]/g,'');const like='%'+normalized+'%',fileLike='%'+normalized.replace(/[^a-z0-9]+/g,' ').trim()+'%';conditions.push('(LOWER(d.title) LIKE ? OR LOWER(d.description) LIKE ? OR LOWER(d.content_text) LIKE ? OR LOWER(d.metadata) LIKE ? OR EXISTS (SELECT 1 FROM mirror_assets search_asset WHERE search_asset.document_id=d.id AND LOWER(REPLACE(REPLACE(REPLACE(search_asset.file_name,\'-\',\' \'),\'_\',\' \'),\'.\',\' \')) LIKE ?))');params.push(like,like,like,like,fileLike);}
  if(allowedCategories.has(rawCategory)){conditions.push("json_extract(d.metadata,'$.category')=?");params.push(rawCategory);}
+ if(folder){
+  const folderMatch=expression=>{
+   if(folder==='/')return `${expression} IS NOT NULL AND substr(${expression},1,1)='/'`;
+   params.push(folder,folder,folder);
+   return `(${expression}=? OR substr(${expression},1,length(?)+1)=? || '/')`;
+  };
+  const documentPath="json_extract(d.metadata,'$.path')",assetPath="json_extract(folder_asset.metadata,'$.sourcePath')";
+  conditions.push(`(${folderMatch(documentPath)} OR EXISTS (SELECT 1 FROM mirror_assets folder_asset WHERE folder_asset.document_id=d.id AND ${folderMatch(assetPath)}))`);
+ }
  if(filesOnly)conditions.push('EXISTS (SELECT 1 FROM mirror_assets file_asset WHERE file_asset.document_id=d.id)');
  const filter=conditions.length?'WHERE '+conditions.join(' AND '):'';
  params.push(limit+1,offset);
@@ -160,7 +197,7 @@ api.get('/api/content',async c=>{
   (SELECT count(*) FROM mirror_assets a WHERE a.document_id=d.id) AS asset_count FROM mirror_documents d ${filter}
   ORDER BY COALESCE(d.source_published_at,d.source_modified_at,d.last_seen_at) DESC,d.id LIMIT ? OFFSET ?`,...params);
  const hasMore=rows.length>limit,items=rows.slice(0,limit).map(row=>({id:row.id,title:row.title,description:row.description,excerpt:row.excerpt,contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,assetCount:row.asset_count,metadata:publicMirrorMetadata(row.metadata)}));
- return c.json({items,query:rawQuery,category:allowedCategories.has(rawCategory)?rawCategory:'',filesOnly,offset,limit,nextOffset:hasMore?offset+limit:null,hasMore});
+ return c.json({items,query:rawQuery,category:allowedCategories.has(rawCategory)?rawCategory:'',folder,filesOnly,offset,limit,nextOffset:hasMore?offset+limit:null,hasMore});
 });
 api.get('/api/content/assets/:id',async c=>{
  const id=c.req.param('id');if(!/^[a-f0-9]{32}$/i.test(id))return c.json({error:'This file is unavailable.'},404);

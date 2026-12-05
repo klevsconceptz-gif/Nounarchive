@@ -3,12 +3,21 @@
   const searchForm = $('mirror-search');
   const queryInput = $('mirror-query');
   const categoryInput = $('mirror-category');
+  const folderInput = $('mirror-folder');
   const filesInput = $('mirror-files');
   const results = $('mirror-results');
   if (!searchForm || !results) return;
   const params = new URLSearchParams(location.search);
   const requestedCategory = params.get('category') || '';
+  const requestedFolder = params.get('folder') || '';
   if ([...categoryInput.options].some(option => option.value === requestedCategory)) categoryInput.value = requestedCategory;
+  if (folderInput && requestedFolder) {
+    const option = document.createElement('option');
+    option.value = requestedFolder;
+    option.textContent = requestedFolder;
+    folderInput.append(option);
+    folderInput.value = requestedFolder;
+  }
   queryInput.value = params.get('q') || '';
   filesInput.checked = params.get('files') === '1';
   const detailId = params.get('id');
@@ -24,6 +33,7 @@
     const next = new URLSearchParams();
     if (queryInput.value.trim()) next.set('q', queryInput.value.trim());
     if (categoryInput.value) next.set('category', categoryInput.value);
+    if (folderInput?.value) next.set('folder', folderInput.value);
     if (filesInput.checked) next.set('files', '1');
     if (id) next.set('id', id);
     const encoded = next.toString();
@@ -56,8 +66,9 @@
     busy = true;
     const query = queryInput.value.trim();
     const category = categoryInput.value;
+    const folder = folderInput?.value || '';
     const filesOnly = filesInput.checked;
-    $('mirror-clear').hidden = !query && !category && !filesOnly;
+    $('mirror-clear').hidden = !query && !category && !folder && !filesOnly;
     const start = append ? offset : 0;
     if (!append) {
       offset = 0;
@@ -67,6 +78,7 @@
     const url = new URL('/api/content', location.origin);
     if (query) url.searchParams.set('q', query);
     if (category) url.searchParams.set('category', category);
+    if (folder) url.searchParams.set('folder', folder);
     if (filesOnly) url.searchParams.set('files', '1');
     url.searchParams.set('limit', '24');
     url.searchParams.set('offset', String(start));
@@ -89,6 +101,33 @@
     } finally {
       busy = false;
     }
+  }
+  async function loadFolders() {
+    if (!folderInput) return;
+    try {
+      const response = await fetch('/api/content/folders', {headers:{Accept:'application/json'}});
+      if (!response.ok) return;
+      const payload = await response.json();
+      if (!Array.isArray(payload.items)) return;
+      const selected = folderInput.value;
+      for (const item of payload.items) {
+        const path = String(item?.path || '');
+        if (!path.startsWith('/') || path === '/' || path.startsWith('//') || path.includes(String.fromCharCode(92)) || path.length > 500 || path.split('/').some(segment => segment === '.' || segment === '..')) continue;
+        let option = [...folderInput.options].find(entry => entry.value === path);
+        if (!option) {
+          option = document.createElement('option');
+          option.value = path;
+          folderInput.append(option);
+        }
+        const counts = [];
+        const files = Number(item.fileCount) || 0;
+        const pages = Number(item.documentCount) || 0;
+        if (files) counts.push(`${files} file${files === 1 ? '' : 's'}`);
+        if (pages) counts.push(`${pages} page${pages === 1 ? '' : 's'}`);
+        option.textContent = counts.length ? `${path} · ${counts.join(' · ')}` : path;
+      }
+      folderInput.value = [...folderInput.options].some(option => option.value === selected) ? selected : '';
+    } catch {}
   }
   function renderDetail(document) {
     const id = /^[a-f0-9]{32}$/i.test(document.id || '') ? document.id : '';
@@ -139,9 +178,10 @@
   }
   searchForm.addEventListener('submit', event => { event.preventDefault(); load(false); });
   categoryInput.addEventListener('change', () => load(false));
+  folderInput?.addEventListener('change', () => load(false));
   filesInput.addEventListener('change', () => load(false));
-  $('mirror-clear').addEventListener('click', () => { queryInput.value = ''; categoryInput.value = ''; filesInput.checked = false; load(false); });
+  $('mirror-clear').addEventListener('click', () => { queryInput.value = ''; categoryInput.value = ''; if (folderInput) folderInput.value = ''; filesInput.checked = false; load(false); });
   $('mirror-more').addEventListener('click', () => { if (hasMore) load(true); });
   if (detailId) loadDetail(detailId);
-  else load(false);
+  else { load(false); loadFolders(); }
 })();

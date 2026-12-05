@@ -18,17 +18,21 @@ test('mirror URL policy only accepts approved HTTPS hosts and excludes private r
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://evil.example/notes'),null);
  assert.equal(normalizeMirrorUrl(mirrorUrl,'http://bbcnoun.com.ng/notes'),null);
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/results.php?matric=123'),null);
+ assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/%72esults/student.pdf'),null,'encoded private result paths are excluded too');
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/course.php?id=123&token=secret'),'https://bbcnoun.com.ng/course.php?id=123');
  assert.equal(normalizeMirrorUrl(bbcMirrorSource,'https://e-courseware.bbcnoun.com.ng/materials/course-101.pdf'),'https://e-courseware.bbcnoun.com.ng/materials/course-101.pdf');
  assert.equal(normalizeMirrorUrl(bbcMirrorSource,'https://unlisted.bbcnoun.com.ng/materials/course-101.pdf'),null,'only the explicitly allowed courseware host is followed');
  assert.equal(normalizeMirrorUrl(bbcMirrorSource,'https://e-courseware.bbcnoun.com.ng/results/student-records.pdf'),null,'result paths remain excluded on added hosts');
+ assert.equal(normalizeMirrorUrl(bbcMirrorSource,'https://bbcnoun.com.ng/courseware/2023_1_GRADUATION_LIST.pdf'),null,'public graduation-list files are not copied into the public collection');
+ assert.equal(normalizeMirrorUrl(bbcMirrorSource,'https://bbcnoun.com.ng/courseware/examination_malpractice_list.pdf'),null,'personal or disciplinary lists are excluded');
+ assert.equal(normalizeMirrorUrl(bbcMirrorSource,'https://bbcnoun.com.ng/files/results.pdf'),null,'standalone result files remain excluded');
  assert.ok(bbcMirrorSource.mirrorStartUrls.includes('https://bbcnoun.com.ng/noun-past-questions/'));
  assert.ok(bbcMirrorSource.mirrorStartUrls.includes('https://e-courseware.bbcnoun.com.ng/'));
 });
 
 test('daily mirror crawls same-site pages, stores study files in R2, and serves only local URLs',async()=>{
  const html=(title,body)=>`<!doctype html><html><head><title>${title}</title><meta name="description" content="A local study reference"></head><body><header>Navigation should not be in the stored page.</header><main><h1>${title}</h1><article>${body}</article></main><footer>Footer words should not be stored.</footer></body></html>`;
- let includeDailyAddedPage=false;
+ let includeDailyAddedPage=false,pastQuestionDownloads=0;
  const outboundService=async request=>{
   const url=new URL(request.url);
   if(url.hostname==='bbcnoun.com.ng'){
@@ -36,11 +40,12 @@ test('daily mirror crawls same-site pages, stores study files in R2, and serves 
    if(url.pathname==='/robots.txt')return new Response('User-agent: *\nSitemap: https://bbcnoun.com.ng/sitemap.xml\n',{headers:{'Content-Type':'text/plain'}});
    if(url.pathname==='/sitemap.xml')return new Response(`<urlset><url><loc>https://bbcnoun.com.ng/study/course-guide</loc><lastmod>2026-10-21</lastmod></url><url><loc>https://bbcnoun.com.ng/files/past-question.pdf</loc></url><url><loc>https://bbcnoun.com.ng/private-results</loc></url><url><loc>https://bbcnoun.com.ng/records/semester-report</loc></url>${includeDailyAddedPage?'<url><loc>https://bbcnoun.com.ng/study/daily-added</loc><lastmod>2026-10-29</lastmod></url>':''}</urlset>`,{headers:{'Content-Type':'application/xml'}});
    if(url.pathname==='/')return new Response(html('BBCNOUN Study Collection','<p>Root page includes a course guide.</p><a href="/study/course-guide">Course guide</a>'),{headers:{'Content-Type':'text/html'}});
-   if(url.pathname==='/study/course-guide')return new Response(html('Course Guide','<p>This locally mirrored course guide contains a searchable paragraph for the syllabus and course study plan.</p><a href="/files/past-question.pdf">Download the past question PDF</a><a href="/files/unknown-length.pdf">Large file without a size header</a><a href="https://outside.example/private.pdf">External file must be ignored</a><script>unsafe injected content</script>'),{headers:{'Content-Type':'text/html'}});
+   if(url.pathname==='/study/course-guide')return new Response(html('Course Guide','<p>This locally mirrored course guide contains a searchable paragraph for the syllabus and course study plan.</p><a href="/files/past-question.pdf">Download the past question PDF</a><a href="/files/unknown-length.pdf">Large file without a size header</a><a href="/download.php?id=graduation-list" download>Download public file</a><a href="https://outside.example/private.pdf">External file must be ignored</a><script>unsafe injected content</script>'),{headers:{'Content-Type':'text/html'}});
    if(url.pathname==='/study/daily-added')return new Response(html('Daily Added Study Guide','<p>This page appeared in the updated sitemap after the initial crawl.</p>'),{headers:{'Content-Type':'text/html'}});
    if(url.pathname==='/private-results'||url.pathname==='/records/semester-report')return new Response(html('Private results notice','<table><thead><tr><th>Student Name</th><th>Matriculation Number</th><th>Course</th><th>Grade</th></tr></thead><tbody><tr><td>Alice Example</td><td>NOU12345678</td><td>ABC101</td><td>A</td></tr></tbody></table>'),{headers:{'Content-Type':'text/html'}});
-   if(url.pathname==='/files/past-question.pdf')return new Response(new Uint8Array([37,80,68,70,45,49,46,52]),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="past-question.pdf"','Content-Length':'8'}});
+   if(url.pathname==='/files/past-question.pdf'){pastQuestionDownloads++;return new Response(new Uint8Array([37,80,68,70,45,49,46,52]),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="past-question.pdf"','Content-Length':'8'}});}
    if(url.pathname==='/files/unknown-length.pdf')return new Response(new ReadableStream({start(controller){controller.enqueue(new Uint8Array(20_000_001));controller.close();}}),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="unknown-length.pdf"'}});
+   if(url.pathname==='/download.php')return new Response(new Uint8Array([37,80,68,70]),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="2023_1_GRADUATION_LIST.pdf"','Content-Length':'4'}});
   }
   if(url.hostname==='e-courseware.bbcnoun.com.ng'){
    if(url.pathname==='/robots.txt')return new Response('User-agent: *\nSitemap: https://e-courseware.bbcnoun.com.ng/sitemap.xml\n',{headers:{'Content-Type':'text/plain'}});
@@ -51,6 +56,10 @@ test('daily mirror crawls same-site pages, stores study files in R2, and serves 
    if(url.pathname==='/files/term-2023-paper.pdf')return new Response(new Uint8Array([37,80,68,70,45,49,46,54]),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="term-2023-paper.pdf"','Content-Length':'8'}});
   }
   if(url.hostname==='nounupdate.com'){
+   if(url.pathname==='/sitemap.xml')return new Response('<sitemapindex><sitemap><loc>https://nounupdate.com/sitemap-courses.xml</loc></sitemap></sitemapindex>',{headers:{'Content-Type':'application/xml'}});
+   if(url.pathname==='/sitemap-courses.xml')return new Response('<urlset><url><loc>https://nounupdate.com/courses/ABC101</loc></url></urlset>',{headers:{'Content-Type':'application/xml'}});
+   if(url.pathname==='/courses/ABC101')return new Response(html('ABC101 Course Material','<p>Public course material.</p><a href="/file-course-materials/ABC101.pdf">Download ABC101 material</a>'),{headers:{'Content-Type':'text/html'}});
+   if(url.pathname==='/file-course-materials/ABC101.pdf')return new Response(new Uint8Array([37,80,68,70,45,49,46,52]),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="ABC101.pdf"','Content-Length':'8'}});
    if(url.pathname==='/news/')return new Response(html('NOUN Update News List','<article><h2><a href="/news/example-update">NOUN Update publishes a local mirror test notice</a></h2><p>Test notice excerpt.</p></article>'),{headers:{'Content-Type':'text/html'}});
    if(url.pathname==='/')return new Response(html('NOUN Update Resources','<a href="/courses/course-notes">Course notes and study materials</a>'),{headers:{'Content-Type':'text/html'}});
   }
@@ -75,7 +84,8 @@ test('daily mirror crawls same-site pages, stores study files in R2, and serves 
   const asset=(await db.prepare('SELECT id,object_key,source_url,document_id FROM mirror_assets WHERE file_name=?').bind('past-question.pdf').first());assert.ok(asset);assert.match(asset.object_key,/^mirror\/bbcnoun\//);assert.ok(asset.document_id);
   const oversized=await db.prepare("SELECT state,last_error FROM mirror_crawl_queue WHERE source='bbcnoun' AND url='https://bbcnoun.com.ng/files/unknown-length.pdf' AND kind='asset'").first();assert.equal(oversized.state,'error');assert.match(oversized.last_error,/without a Content-Length header are limited to 20 MB/);
   assert.equal(await db.prepare("SELECT id FROM mirror_assets WHERE source_url='https://bbcnoun.com.ng/files/unknown-length.pdf'").first(),null);
-  const object=await bucket.get(asset.object_key);assert.ok(object);assert.equal(object.size,8);
+  const personalFile=await db.prepare("SELECT state,last_error FROM mirror_crawl_queue WHERE source='bbcnoun' AND url='https://bbcnoun.com.ng/download.php?id=graduation-list' AND kind='asset'").first();assert.equal(personalFile.state,'done');assert.match(personalFile.last_error,/personal student records/);assert.equal(await db.prepare("SELECT id FROM mirror_assets WHERE source_url='https://bbcnoun.com.ng/download.php?id=graduation-list'").first(),null);
+  const object=await bucket.get(asset.object_key);assert.ok(object);assert.equal(object.size,8);assert.equal(pastQuestionDownloads,1);
   const courseDocument=documents.find(item=>item.title==='ABC101 Course Material');assert.ok(courseDocument,'the explicitly seeded courseware host is crawled');
   const courseAsset=await db.prepare("SELECT id,object_key FROM mirror_assets WHERE file_name='abc101-course-material.pdf'").first();assert.ok(courseAsset);
   assert.ok(await bucket.get(courseAsset.object_key));
@@ -85,13 +95,19 @@ test('daily mirror crawls same-site pages, stores study files in R2, and serves 
   const filenameSearch=await mf.dispatchFetch('https://nounarchive.test/api/content?q=term+2023+paper&category=Study+materials&files=1');
   const filenameMatches=await filenameSearch.json();assert.ok(filenameMatches.items.some(item=>item.title==='term-2023-paper.pdf'),'search also finds standalone downloads by a human-readable filename');
   const search=await mf.dispatchFetch('https://nounarchive.test/api/content?q=syllabus');assert.equal(search.status,200);const response=await search.json();assert.ok(response.items.some(item=>item.id===guide.id));assert.ok(!JSON.stringify(response).includes('https://bbcnoun.com.ng'));assert.ok(!JSON.stringify(response).includes('source'));
+  const folderResponse=await mf.dispatchFetch('https://nounarchive.test/api/content/folders');assert.equal(folderResponse.status,200);const folderListing=await folderResponse.json();assert.equal(folderListing.limited,false);assert.ok(folderListing.items.some(item=>item.path==='/study'&&item.documentCount>0));assert.ok(folderListing.items.some(item=>item.path==='/files'&&item.fileCount>0));assert.ok(!JSON.stringify(folderListing).includes('https://bbcnoun.com.ng'));
+  const folderSearch=await (await mf.dispatchFetch('https://nounarchive.test/api/content?folder=%2Fstudy')).json();assert.ok(folderSearch.items.some(item=>item.id===guide.id));assert.ok(folderSearch.items.every(item=>item.metadata.folder==='/study'));
+  const invalidFolder=await mf.dispatchFetch('https://nounarchive.test/api/content?folder=%2F..%2Fprivate');assert.equal(invalidFolder.status,400);
   const detail=await (await mf.dispatchFetch('https://nounarchive.test/api/content/'+guide.id)).json();assert.equal(detail.title,'Course Guide');assert.match(detail.content,/searchable paragraph/);assert.equal(detail.metadata.path,'/study/course-guide');assert.equal(detail.metadata.folder,'/study');assert.equal(detail.assets[0].path,'/files/past-question.pdf');assert.equal(detail.assets[0].folder,'/files');assert.equal(detail.assets[0].downloadUrl,'/api/content/assets/'+asset.id);assert.ok(!JSON.stringify(detail).includes('canonical_url'));assert.ok(!JSON.stringify(detail).includes('https://bbcnoun.com.ng'));
   const download=await mf.dispatchFetch('https://nounarchive.test'+detail.assets[0].downloadUrl);assert.equal(download.status,200);assert.equal(download.headers.get('content-type'),'application/octet-stream');assert.match(download.headers.get('content-disposition'),/attachment/);assert.equal((await download.arrayBuffer()).byteLength,8);
   includeDailyAddedPage=true;
   await db.prepare("UPDATE mirror_crawl_state SET last_discovery_at='2000-01-01T00:00:00.000Z' WHERE source='bbcnoun'").run();
   await db.prepare("UPDATE mirror_crawl_queue SET updated_at='2000-01-01T00:00:00.000Z' WHERE source='bbcnoun' AND kind='sitemap' AND state='done'").run();
+  await db.prepare("UPDATE mirror_crawl_queue SET updated_at='2000-01-01T00:00:00.000Z' WHERE source='bbcnoun' AND kind='asset' AND state='done' AND url='https://bbcnoun.com.ng/files/past-question.pdf'").run();
   const refreshed=await worker.scheduled({scheduledTime:new Date(),cron:'0 0 * * *'});assert.equal(refreshed.outcome,'ok');
-  const added=await db.prepare("SELECT id,title FROM mirror_documents WHERE title='Daily Added Study Guide'").first();assert.ok(added,'a later scheduled crawl refreshes completed sitemaps');
+  const added=await db.prepare("SELECT id,title FROM mirror_documents WHERE title='Daily Added Study Guide'").first();assert.ok(added,'a later scheduled crawl refreshes completed sitemaps');assert.equal(pastQuestionDownloads,2,'stale downloadable files are revisited in a daily rotation');
+  const nounUpdateCourse=await db.prepare("SELECT id,title FROM mirror_documents WHERE source='nounupdate' AND title='ABC101 Course Material'").first();assert.ok(nounUpdateCourse,'the public sitemap index discovers course pages');
+  const nounUpdateAsset=await db.prepare("SELECT object_key FROM mirror_assets WHERE source='nounupdate' AND file_name='ABC101.pdf'").first();assert.ok(nounUpdateAsset&&await bucket.get(nounUpdateAsset.object_key),'a course page discovered through a nested sitemap yields a local file');
  }finally{await mf.dispose();}
 });
 
