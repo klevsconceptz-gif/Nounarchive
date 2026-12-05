@@ -122,9 +122,24 @@ api.get('/api/resources',async c=>{
  const lastSuccess=Object.values(status).filter(result=>result?.state==='ok'&&result.lastSuccess).map(result=>result.lastSuccess).sort().at(-1)||null;
  return c.json({items,status,lastSuccess,refreshMinutes:1440});
 });
+function publicMirrorPath(value){
+ if(typeof value!=='string')return '';
+ const path=value.split(/[?#]/,1)[0];
+ if(!path.startsWith('/')||path.startsWith('//')||path.includes('\\')||path.length>500||path.split('/').some(segment=>segment==='.'||segment==='..'))return '';
+ return path;
+}
+function publicMirrorFolder(path){
+ if(!path)return '';
+ const segments=path.split('/').filter(Boolean);
+ return segments.length>1?'/'+segments.slice(0,-1).join('/'):'/';
+}
 function publicMirrorMetadata(value){
- try{const metadata=JSON.parse(value||'{}');return {category:typeof metadata.category==='string'?metadata.category:'Student information',author:typeof metadata.author==='string'?metadata.author:'',section:typeof metadata.section==='string'?metadata.section:'',language:typeof metadata.language==='string'?metadata.language:'',tags:Array.isArray(metadata.tags)?metadata.tags.filter(item=>typeof item==='string').slice(0,30):[],keywords:Array.isArray(metadata.keywords)?metadata.keywords.filter(item=>typeof item==='string').slice(0,30):[],headings:Array.isArray(metadata.headings)?metadata.headings.filter(item=>typeof item==='string').slice(0,80):[]};}
- catch{return {category:'Student information',author:'',section:'',language:'',tags:[],keywords:[],headings:[]};}
+ try{const metadata=JSON.parse(value||'{}'),path=publicMirrorPath(metadata.path);return {category:typeof metadata.category==='string'?metadata.category:'Student information',author:typeof metadata.author==='string'?metadata.author:'',section:typeof metadata.section==='string'?metadata.section:'',language:typeof metadata.language==='string'?metadata.language:'',path,folder:publicMirrorFolder(path),tags:Array.isArray(metadata.tags)?metadata.tags.filter(item=>typeof item==='string').slice(0,30):[],keywords:Array.isArray(metadata.keywords)?metadata.keywords.filter(item=>typeof item==='string').slice(0,30):[],headings:Array.isArray(metadata.headings)?metadata.headings.filter(item=>typeof item==='string').slice(0,80):[]};}
+ catch{return {category:'Student information',author:'',section:'',language:'',path:'',folder:'',tags:[],keywords:[],headings:[]};}
+}
+function publicAssetLocation(value){
+ try{const path=publicMirrorPath(JSON.parse(value||'{}').sourcePath);return {path,folder:publicMirrorFolder(path)};}
+ catch{return {path:'',folder:''};}
 }
 api.get('/api/content',async c=>{
  const rawQuery=(c.req.query('q')||'').trim();
@@ -133,17 +148,19 @@ api.get('/api/content',async c=>{
  const limit=Number.isInteger(limitValue)?Math.min(50,Math.max(1,limitValue)):24;
  const offset=Number.isSafeInteger(offsetValue)?Math.min(1000000,Math.max(0,offsetValue)):0;
  const rawCategory=(c.req.query('category')||'').trim().slice(0,80);
+ const filesOnly=c.req.query('files')==='1';
  const allowedCategories=new Set(['Study materials','Admissions','Academics','News & notices','Student information']);
  const conditions=[],params=[];
- if(rawQuery){const like='%'+rawQuery.toLowerCase().replace(/[\\%_]/g,'')+'%';conditions.push('(LOWER(d.title) LIKE ? OR LOWER(d.description) LIKE ? OR LOWER(d.content_text) LIKE ? OR LOWER(d.metadata) LIKE ?)');params.push(like,like,like,like);}
+ if(rawQuery){const normalized=rawQuery.toLowerCase().replace(/[\\%_]/g,'');const like='%'+normalized+'%',fileLike='%'+normalized.replace(/[^a-z0-9]+/g,' ').trim()+'%';conditions.push('(LOWER(d.title) LIKE ? OR LOWER(d.description) LIKE ? OR LOWER(d.content_text) LIKE ? OR LOWER(d.metadata) LIKE ? OR EXISTS (SELECT 1 FROM mirror_assets search_asset WHERE search_asset.document_id=d.id AND LOWER(REPLACE(REPLACE(REPLACE(search_asset.file_name,\'-\',\' \'),\'_\',\' \'),\'.\',\' \')) LIKE ?))');params.push(like,like,like,like,fileLike);}
  if(allowedCategories.has(rawCategory)){conditions.push("json_extract(d.metadata,'$.category')=?");params.push(rawCategory);}
+ if(filesOnly)conditions.push('EXISTS (SELECT 1 FROM mirror_assets file_asset WHERE file_asset.document_id=d.id)');
  const filter=conditions.length?'WHERE '+conditions.join(' AND '):'';
  params.push(limit+1,offset);
  const rows=await records(c.env,`SELECT d.id,d.title,d.description,d.content_type,d.source_published_at,d.source_modified_at,d.metadata,substr(d.content_text,1,360) AS excerpt,
   (SELECT count(*) FROM mirror_assets a WHERE a.document_id=d.id) AS asset_count FROM mirror_documents d ${filter}
   ORDER BY COALESCE(d.source_published_at,d.source_modified_at,d.last_seen_at) DESC,d.id LIMIT ? OFFSET ?`,...params);
  const hasMore=rows.length>limit,items=rows.slice(0,limit).map(row=>({id:row.id,title:row.title,description:row.description,excerpt:row.excerpt,contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,assetCount:row.asset_count,metadata:publicMirrorMetadata(row.metadata)}));
- return c.json({items,query:rawQuery,category:allowedCategories.has(rawCategory)?rawCategory:'',offset,limit,nextOffset:hasMore?offset+limit:null,hasMore});
+ return c.json({items,query:rawQuery,category:allowedCategories.has(rawCategory)?rawCategory:'',filesOnly,offset,limit,nextOffset:hasMore?offset+limit:null,hasMore});
 });
 api.get('/api/content/assets/:id',async c=>{
  const id=c.req.param('id');if(!/^[a-f0-9]{32}$/i.test(id))return c.json({error:'This file is unavailable.'},404);
@@ -158,8 +175,8 @@ api.get('/api/content/:id',async c=>{
  const id=c.req.param('id');if(!/^[a-f0-9]{32}$/i.test(id))return c.json({error:'This document is unavailable.'},404);
  const row=await statement(c.env,'SELECT id,title,description,content_text,content_type,source_published_at,source_modified_at,metadata FROM mirror_documents WHERE id=?',id).first();
  if(!row)return c.json({error:'This document is unavailable.'},404);
- const assets=await records(c.env,'SELECT id,file_name,content_type,byte_size FROM mirror_assets WHERE document_id=? ORDER BY file_name,id',id);
- return c.json({id:row.id,title:row.title,description:row.description,content:row.content_text,contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,metadata:publicMirrorMetadata(row.metadata),assets:assets.map(asset=>({id:asset.id,fileName:asset.file_name,contentType:asset.content_type,byteSize:asset.byte_size,downloadUrl:'/api/content/assets/'+asset.id}))});
+ const assets=await records(c.env,'SELECT id,file_name,content_type,byte_size,metadata FROM mirror_assets WHERE document_id=? ORDER BY file_name,id',id);
+ return c.json({id:row.id,title:row.title,description:row.description,content:row.content_text,contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,metadata:publicMirrorMetadata(row.metadata),assets:assets.map(asset=>({id:asset.id,fileName:asset.file_name,contentType:asset.content_type,byteSize:asset.byte_size,...publicAssetLocation(asset.metadata),downloadUrl:'/api/content/assets/'+asset.id}))});
 });
 api.get('/api/posts/:id',async c=>{
  const row=await statement(c.env,"SELECT data FROM posts WHERE id=? AND status='published'",c.req.param('id')).first();return row?c.json(JSON.parse(row.data)):c.json({error:'This post is unavailable.'},404);
