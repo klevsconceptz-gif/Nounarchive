@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {sources} from '../aggregator.js';
+const isApprovedContactDestination=url=>(url.protocol==='tel:'&&url.pathname==='+2348141210940')||(url.origin==='https://wa.me'&&url.pathname==='/2348141210940'&&!url.search&&!url.hash);
+const isLocalOrApprovedContact=(url,origin)=>url.origin===origin||isApprovedContactDestination(url);
 test('publication homepage renders lead, metadata, filtering, bookmarks and pagination',async()=>{
  const html=await readFile('public/index.html','utf8');const script=await readFile('public/app.js','utf8');const seed=JSON.parse(await readFile('data/seed.json','utf8'));
  const dom=new JSDOM(html,{url:'http://nounarchive.test/',runScripts:'outside-only'});
@@ -48,8 +50,9 @@ test('resource directory preserves records without outbound links and handles no
  assert.equal(d.querySelectorAll('.resource-card a.resource-link').length,resources.length);
  assert.ok(d.querySelectorAll('.resource-card a.resource-file-link').length>0);
  assert.ok(resources.length>=50);
- assert.ok(resources.every(item=>item.id&&item.url&&item.source&&item.localTool));
- for(const link of d.querySelectorAll('a[href]'))assert.equal(new URL(link.href).origin,'https://nounarchive.test');
+ assert.ok(resources.every(item=>item.id&&item.localTool&&!('url' in item)&&!('source' in item)));
+ assert.doesNotMatch(JSON.stringify(resources),/https?:\/\//);
+ for(const link of d.querySelectorAll('a[href]'))assert.ok(isLocalOrApprovedContact(new URL(link.href),'https://nounarchive.test'),link.outerHTML);
  for(const link of d.querySelectorAll('.resource-card a.resource-link'))assert.match(link.getAttribute('href'),/^\/tool\.html\?id=/);
  for(const link of d.querySelectorAll('.resource-card a.resource-file-link')){
   const url=new URL(link.href);assert.equal(url.pathname,'/mirror.html');assert.equal(url.searchParams.get('files'),'1');
@@ -60,7 +63,7 @@ test('resource directory preserves records without outbound links and handles no
  const search=d.getElementById('resource-search');search.value='nonexistent resource';search.dispatchEvent(new dom.window.Event('input'));assert.equal(d.querySelectorAll('.resource-card').length,0);assert.match(d.getElementById('resource-cards').textContent,/No resources found/);
  }finally{dom.window.close();}
 });
-test('course and past-question shortcuts open file search while results stay a local calculator',async()=>{
+test('course, past-question and public-results shortcuts use the mirror while the local calculator stays separate',async()=>{
  const resourcesDom=new JSDOM(await readFile('public/resources.html','utf8'),{url:'https://nounarchive.test/resources.html'});
  try{
   const d=resourcesDom.window.document;
@@ -69,7 +72,8 @@ test('course and past-question shortcuts open file search while results stay a l
   assert.equal(course.pathname,'/mirror.html');assert.equal(course.searchParams.get('files'),'1');assert.equal(course.searchParams.get('category'),'Study materials');assert.equal(course.searchParams.get('q'),'course');
   assert.equal(past.pathname,'/mirror.html');assert.equal(past.searchParams.get('files'),'1');assert.equal(past.searchParams.get('q'),'past question');
   const result=new URL(d.querySelector('.resource-tool-card').href);assert.equal(result.pathname,'/tool.html');assert.equal(result.searchParams.get('id'),'result-checker');
-  assert.match(d.querySelector('.resource-file-heading').textContent,/does not look up or publish student records/);
+  const resultNotices=new URL(d.querySelector('.resource-file-all[href*="q=results"]').href);assert.equal(resultNotices.pathname,'/mirror.html');assert.equal(resultNotices.searchParams.get('category'),'Academics');assert.equal(resultNotices.searchParams.get('q'),'results');
+  assert.match(d.querySelector('.resource-file-heading').textContent,/does not fetch or publish personal results/);
  }finally{resourcesDom.window.close();}
  const home=new JSDOM(await readFile('public/index.html','utf8'),{url:'https://nounarchive.test/'});
  try{
@@ -78,6 +82,8 @@ test('course and past-question shortcuts open file search while results stay a l
    const card=[...d.querySelectorAll('.quick-access>a')].find(a=>a.querySelector('strong')?.textContent===text);
    assert.ok(card);const target=new URL(card.href);assert.equal(target.pathname,'/mirror.html');assert.equal(target.searchParams.get('files'),'1');
   }
+  const results=[...d.querySelectorAll('.quick-access>a')].find(a=>a.querySelector('strong')?.textContent==='Public results notices');
+  assert.ok(results);const resultsTarget=new URL(results.href);assert.equal(resultsTarget.pathname,'/mirror.html');assert.equal(resultsTarget.searchParams.get('category'),'Academics');assert.equal(resultsTarget.searchParams.get('q'),'results');
  }finally{home.window.close();}
 });
 
@@ -87,7 +93,7 @@ test('public pages omit admin links but the direct admin panel remains available
  }
  const dom=new JSDOM(await readFile('public/admin.html','utf8'));try{assert.ok(dom.window.document.getElementById('login-form'));assert.ok(dom.window.document.getElementById('post-form'));}finally{dom.window.close();}
 });
-test('landing page omits outbound links, publisher banners, badges and claims',async()=>{
+test('landing page omits publisher links and claims while keeping its explicit contact options',async()=>{
  const html=await readFile('public/index.html','utf8');
  const seed=JSON.parse(await readFile('data/seed.json','utf8'));
  const dom=new JSDOM(html,{url:'https://nounarchive.test/',runScripts:'outside-only'});
@@ -103,9 +109,9 @@ test('landing page omits outbound links, publisher banners, badges and claims',a
  assert.equal(d.querySelectorAll('#source').length,0);
  assert.equal(d.querySelectorAll('#cards h3 a').length,6);
  assert.doesNotMatch(d.body.textContent,/BBCNOUN|NOUN Update|Puredu|Browse by source|News publisher/);
- for(const a of d.querySelectorAll('a[href]'))assert.equal(new URL(a.href).origin,w.location.origin,a.outerHTML);
+ for(const a of d.querySelectorAll('a[href]'))assert.ok(isLocalOrApprovedContact(new URL(a.href),w.location.origin),a.outerHTML);
  d.getElementById('load-more').click();
- for(const a of d.querySelectorAll('a[href]'))assert.equal(new URL(a.href).origin,w.location.origin,a.outerHTML);
+ for(const a of d.querySelectorAll('a[href]'))assert.ok(isLocalOrApprovedContact(new URL(a.href),w.location.origin),a.outerHTML);
  const q=d.getElementById('search');q.value='not-a-real-headline';q.dispatchEvent(new w.Event('input'));
  assert.match(d.getElementById('cards').textContent,/No updates found/);
  assert.doesNotMatch(d.getElementById('cards').textContent,/status below/);
@@ -115,12 +121,12 @@ test('landing page omits outbound links, publisher banners, badges and claims',a
 test('student-platform theme is shared across pages with an original responsive hero graphic',async()=>{
  for(const name of ['index','resources','admin','post','tool','story','mirror']){
  const dom=new JSDOM(await readFile('public/'+name+'.html','utf8'));
- try{const d=dom.window.document;const sheets=[...d.querySelectorAll('link[rel="stylesheet"]')].map(link=>link.getAttribute('href'));assert.equal(sheets.at(-1),name==='mirror'?'/mirror.css':['resources','tool','story'].includes(name)?'/tools.css':'/platform.css');if(name==='index'){const img=d.querySelector('.intro-note img');assert.equal(img.getAttribute('src'),'/student-hub.svg');assert.ok(img.alt);assert.equal(d.querySelectorAll('.platform-actions a').length,2);}}finally{dom.window.close();}
+ try{const d=dom.window.document;const sheets=[...d.querySelectorAll('link[rel="stylesheet"]')].map(link=>link.getAttribute('href'));assert.equal(sheets.at(-1),name==='mirror'?'/mirror.css':name==='index'?'/contact.css':['resources','tool','story'].includes(name)?'/tools.css':'/platform.css');if(name==='index'){const img=d.querySelector('.intro-note img');assert.equal(img.getAttribute('src'),'/student-hub.svg');assert.ok(img.alt);assert.equal(d.querySelectorAll('.platform-actions a').length,2);}}finally{dom.window.close();}
  }
  const svg=await readFile('public/student-hub.svg','utf8');assert.match(svg,/viewBox="0 0 620 460"/);assert.doesNotMatch(svg,/<script/i);
 });
 
-test('homepage preserves internal editorial links but never links to foreign or unsafe destinations',async()=>{
+test('homepage preserves editorial links and only exposes approved contact destinations',async()=>{
  const dom=new JSDOM(await readFile('public/index.html','utf8'),{url:'https://nounarchive.test/',runScripts:'outside-only'});
  try{
  const w=dom.window;const items=[
@@ -133,7 +139,7 @@ test('homepage preserves internal editorial links but never links to foreign or 
  const d=w.document;assert.equal(d.querySelector('#featured h2 a').getAttribute('href'),items[0].url);
  assert.equal(d.querySelectorAll('#cards h3 a').length,2);
  assert.equal(d.querySelector('#cards h3 a[href="/story.html?id=unsafe"]')?.getAttribute('href'),'/story.html?id=unsafe');
- for(const a of d.querySelectorAll('a[href]'))assert.equal(new URL(a.href).origin,w.location.origin);
+ for(const a of d.querySelectorAll('a[href]'))assert.ok(isLocalOrApprovedContact(new URL(a.href),w.location.origin),a.outerHTML);
  d.querySelector('[data-save="own"]').click();d.getElementById('saved-nav').click();assert.equal(d.querySelectorAll('#cards .card').length,1);
  }finally{dom.window.close();}
 });
@@ -192,7 +198,7 @@ test('student hub search, quick access and exclusive directory use working inter
  const d=w.document;assert.equal(d.querySelectorAll('.quick-access>a').length,6);assert.equal(d.querySelectorAll('.student-journey .journey-grid>a').length,3);
  d.getElementById('hub-query').value='cosmetology';d.getElementById('hub-search').dispatchEvent(new w.Event('submit',{cancelable:true}));assert.equal(d.getElementById('search').value,'cosmetology');assert.equal(d.querySelectorAll('#cards .card').length,1);
  const groups=d.querySelectorAll('.directory-groups details');groups[1].open=true;groups[1].dispatchEvent(new w.Event('toggle'));assert.equal(groups[0].open,false);assert.equal(groups[1].open,true);
- for(const a of d.querySelectorAll('a[href]'))assert.equal(new URL(a.href).origin,w.location.origin);
+ for(const a of d.querySelectorAll('a[href]'))assert.ok(isLocalOrApprovedContact(new URL(a.href),w.location.origin),a.outerHTML);
  }finally{dom.window.close();}
 });
 test('resource directory accepts quick-access search and journey category parameters',async()=>{
@@ -208,7 +214,22 @@ test('resource directory accepts quick-access search and journey category parame
 });
 
 
-test('all HTML pages use only same-origin navigation and no automatic redirects',async()=>{
+test('registration, TMA and seminar contact copy appears on both pages without source attribution',async()=>{
+ for(const file of ['index.html','resources.html']){
+  const dom=new JSDOM(await readFile('public/'+file,'utf8'),{url:'https://nounarchive.test/'+file});
+  try{
+   const notice=dom.window.document.querySelector('.contact-service');assert.ok(notice,file);
+   assert.match(notice.textContent,/For all your registrations, TMAs, workshops and seminars/);
+   assert.match(notice.textContent,/08141210940/);
+   assert.doesNotMatch(notice.textContent,/source/i);assert.equal(notice.textContent.includes('https://'),false);
+   assert.equal(notice.querySelector('a[href^="tel:"]')?.getAttribute('href'),'tel:+2348141210940');
+   const whatsapp=notice.querySelector('a[href^="https://wa.me/"]');assert.equal(whatsapp?.getAttribute('href'),'https://wa.me/2348141210940');
+   assert.match(whatsapp?.getAttribute('rel')||'',/noopener/i);
+  }finally{dom.window.close();}
+ }
+});
+
+test('HTML pages use same-origin navigation except explicit phone and WhatsApp contacts',async()=>{
  for(const file of ['index.html','resources.html','post.html','admin.html','tool.html','story.html','mirror.html']){
   const dom=new JSDOM(await readFile('public/'+file,'utf8'),{url:'https://nounarchive.test/'+file});
   try{
@@ -217,7 +238,10 @@ test('all HTML pages use only same-origin navigation and no automatic redirects'
    for(const element of d.querySelectorAll('a[href],area[href],form[action],iframe[src]')){
     const target=element.getAttribute('href')??element.getAttribute('action')??element.getAttribute('src');
     const url=new URL(target,dom.window.location.href);
-    assert.equal(url.origin,'https://nounarchive.test',file+': '+target);
+    const approvedPhone=url.protocol==='tel:'&&url.pathname==='+2348141210940';
+    const approvedWhatsApp=url.origin==='https://wa.me'&&url.pathname==='/2348141210940'&&!url.search;
+    assert.ok(url.origin==='https://nounarchive.test'||approvedPhone||approvedWhatsApp,file+': '+target);
+    if(approvedWhatsApp){assert.equal(element.getAttribute('target'),'_blank',file);assert.match(element.getAttribute('rel')||'',/noopener/i,file);}
    }
   }finally{dom.window.close();}
  }
@@ -247,11 +271,12 @@ test('local content archive searches and opens full text with R2 files through i
   w.fetch=async url=>{
    calls.push(String(url));
    if(String(url)==='/api/content/folders')return {ok:true,json:async()=>({items:[{path:'/courses',documentCount:1,fileCount:1}]})};
-   if(String(url).startsWith('/api/content?'))return {ok:true,json:async()=>({items:[{id,title:'Course materials and past questions',description:'A local study guide.',excerpt:'Searchable syllabus notes.',publishedAt:'2026-10-20T00:00:00Z',assetCount:1,metadata:{category:'Study materials'}}],hasMore:false,nextOffset:null})};
+   if(String(url).startsWith('/api/content?'))return {ok:true,json:async()=>({items:[{id,title:'Course materials and past questions',description:'A local study guide.',excerpt:'Searchable syllabus notes.',publishedAt:'2026-10-20T00:00:00Z',assetCount:1,metadata:{category:'Study materials'}}],answer:{state:'matched',summary:'Best indexed match: Course materials and past questions. Searchable syllabus notes.',evidence:[{id,title:'Course materials and past questions',excerpt:'Searchable syllabus notes.'}],suggestions:[]},hasMore:false,nextOffset:null})};
    return {ok:true,json:async()=>({id,title:'Course materials and past questions',description:'A local study guide.',content:'Full study guide text. <script>must remain text only</script>',metadata:{category:'Study materials'},assets:[{id:asset,fileName:'past-question.pdf',contentType:'application/pdf',byteSize:1024,downloadUrl:'/api/content/assets/'+asset}]})};
   };
   w.eval(await readFile('public/mirror.js','utf8'));await new Promise(resolve=>setTimeout(resolve,15));
   const d=w.document;assert.equal(d.querySelectorAll('.mirror-card').length,1);assert.equal(d.querySelector('.mirror-card h2').textContent,'Course materials and past questions');
+  assert.equal(d.getElementById('mirror-answer').hidden,false);assert.match(d.getElementById('mirror-answer').textContent,/Searchable syllabus notes/);assert.equal(new URL(d.querySelector('.mirror-answer-evidence').href).origin,w.location.origin);
   assert.equal(d.getElementById('mirror-files').checked,true);assert.equal(d.getElementById('mirror-folder').value,'/courses');assert.equal(d.getElementById('mirror-folder').options.length,2);
   const firstSearch=new URL(calls[0],w.location.origin);assert.equal(firstSearch.searchParams.get('files'),'1');assert.equal(firstSearch.searchParams.get('category'),'Study materials');assert.equal(firstSearch.searchParams.get('q'),'course');assert.equal(firstSearch.searchParams.get('folder'),'/courses');
   const detailLink=new URL(d.querySelector('.mirror-card a').href,w.location.origin);assert.equal(detailLink.pathname,'/mirror.html');assert.equal(detailLink.searchParams.get('id'),id);assert.equal(detailLink.searchParams.get('files'),'1');assert.equal(detailLink.searchParams.get('q'),'course');assert.equal(detailLink.searchParams.get('folder'),'/courses');
@@ -263,11 +288,11 @@ test('local content archive searches and opens full text with R2 files through i
  }finally{dom.window.close();}
  const detail=new JSDOM(await readFile('public/mirror.html','utf8'),{url:'https://nounarchive.test/mirror.html?q=course&category=Study%20materials&folder=%2Fcourses&files=1&id='+id,runScripts:'outside-only'});
  try{
-  const w=detail.window;w.fetch=async()=>({ok:true,json:async()=>({id,title:'Course materials and past questions',description:'A local study guide.',content:'Full study guide text. <script>must remain text only</script>',metadata:{category:'Study materials',path:'/courses/abc101',folder:'/courses'},assets:[{id:asset,fileName:'past-question.pdf',contentType:'application/pdf',byteSize:1024,folder:'/files',downloadUrl:'/api/content/assets/'+asset}]})});
+  const w=detail.window;w.fetch=async()=>({ok:true,json:async()=>({id,title:'Course materials and past questions',description:'A local study guide.',content:'Full study guide text. <script>must remain text only</script>',metadata:{category:'Study materials',path:'/courses/abc101',folder:'/courses'},assets:[{id:asset,fileName:'past-question.pdf',contentType:'application/pdf',byteSize:1024,folder:'/files',textExcerpt:'Extracted public course text.',textTruncated:false,downloadUrl:'/api/content/assets/'+asset}]})});
   w.eval(await readFile('public/mirror.js','utf8'));await new Promise(resolve=>setTimeout(resolve,15));
   const d=w.document;assert.equal(d.getElementById('mirror-detail').hidden,false);assert.equal(d.getElementById('detail-title').textContent,'Course materials and past questions');
   const backLink=new URL(d.querySelector('.mirror-back').href,w.location.origin);assert.equal(backLink.pathname,'/mirror.html');assert.equal(backLink.searchParams.get('q'),'course');assert.equal(backLink.searchParams.get('files'),'1');assert.equal(backLink.searchParams.get('folder'),'/courses');
-  assert.match(d.getElementById('detail-meta').textContent,/Folder \/courses/);assert.match(d.getElementById('detail-meta').textContent,/Path \/courses\/abc101/);assert.match(d.querySelector('.mirror-asset').textContent,/Folder \/files/);
+  assert.match(d.getElementById('detail-meta').textContent,/Folder \/courses/);assert.match(d.getElementById('detail-meta').textContent,/Path \/courses\/abc101/);assert.match(d.querySelector('.mirror-asset').textContent,/Folder \/files/);assert.match(d.querySelector('.mirror-asset-text p').textContent,/Extracted public course text/);
   assert.equal(d.querySelectorAll('#detail-content script').length,0);assert.match(d.getElementById('detail-content').textContent,/must remain text only/);
   assert.equal(d.querySelector('.mirror-asset').getAttribute('href'),'/api/content/assets/'+asset);
   assert.doesNotMatch(d.body.textContent,/BBCNOUN|NOUN Update|Puredu|source tag/i);

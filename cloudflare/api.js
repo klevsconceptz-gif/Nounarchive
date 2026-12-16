@@ -4,8 +4,9 @@ import {bodyLimit} from 'hono/body-limit';
 import {validatePost} from '../post-validation.js';
 import {sources,resourceSources,collect,collectResources} from '../aggregator.js';
 import {mergeArticle} from '../news-sync.js';
+import {contentSearchTerms,buildGroundedAnswer} from '../content-search.js';
 import seed from '../data/seed.json';
-import resourceSeed from '../public/resources.json';
+import resourceSeed from '../data/resources-seed.json';
 import {digest,randomToken,verifyPassword} from './security.js';
 import {syncContentMirror} from './content-mirror.js';
 import {encryptStudentResult,decryptStudentResult,validResultBatch,validResultChunk,resultLimits,createResultBatchId} from './private-results.js';
@@ -56,19 +57,30 @@ function recordData(row,label){
  try{return JSON.parse(row.data);}
  catch(error){console.warn(`Skipping invalid ${label} record:`,error?.message||String(error));return null;}
 }
-const postSummary=p=>({id:p.id,title:p.title,excerpt:p.excerpt,category:p.category,publishedAt:p.publishedAt,readingMinutes:Math.max(1,Math.ceil(p.content.split(/\s+/).length/200)),source:'nounarchive',url:'/post.html?id='+p.id});
+const postSummary=p=>({id:p.id,title:publicText(p.title,500),excerpt:publicText(p.excerpt,1200),category:publicText(p.category,100),publishedAt:p.publishedAt,readingMinutes:Math.max(1,Math.ceil(p.content.split(/\s+/).length/200)),source:'nounarchive',url:'/post.html?id='+encodeURIComponent(p.id)});
+function localArchiveHref(item){
+ const fallback='/story.html?id='+encodeURIComponent(String(item?.id||''));
+ if(item?.source!=='nounarchive')return fallback;
+ try{const url=new URL(String(item.url||''),'https://nounarchive.local');return url.origin==='https://nounarchive.local'&&!url.pathname.startsWith('//')?url.pathname+url.search+url.hash:fallback;}
+ catch{return fallback;}
+}
+function publicArchiveItem(item){
+ return {id:String(item?.id||''),source:publicText(item?.source,80),title:publicText(item?.title,500),excerpt:publicText(item?.excerpt,1200),category:publicText(item?.category,100),publishedAt:item?.publishedAt||null,url:localArchiveHref(item),...(item?.snapshot===true?{snapshot:true}:{}),...(Number.isFinite(Number(item?.readingMinutes))?{readingMinutes:Math.max(1,Number(item.readingMinutes))}:{})};
+}
 api.use('*',async(c,next)=>{
  c.header('Cache-Control','no-store');c.header('X-Content-Type-Options','nosniff');c.header('Referrer-Policy','strict-origin-when-cross-origin');
  if(!c.env.DB&&!['/api/archive','/api/resources'].includes(c.req.path))return c.json({error:'D1 database binding is not configured.'},503);
  await next();
 });
 api.use('*',bodyLimit({maxSize:1_000_000,onError:c=>c.json({error:'Request too large.'},413)}));
-const requiredD1Tables=['articles','source_status','posts','admin_sessions','login_attempts','admin_credentials','admin_reset_tokens','resources','resource_status','mirror_crawl_queue','mirror_documents','mirror_assets','mirror_crawl_state','private_student_result_batches','private_student_results'];
+const requiredD1Tables=['articles','source_status','posts','admin_sessions','login_attempts','admin_credentials','admin_reset_tokens','resources','resource_status','mirror_crawl_queue','mirror_documents','mirror_assets','mirror_search_fts','mirror_crawl_state','private_student_result_batches','private_student_results'];
 api.get('/api/health',async c=>{
  try{
   const {results=[]}=await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
   const tables=new Set(results.map(row=>row.name));
   if(requiredD1Tables.some(name=>!tables.has(name)))return c.json({ok:false,database:'d1',error:'Database schema is not ready.'},503);
+  const {results:assetColumns=[]}=await c.env.DB.prepare('PRAGMA table_info(mirror_assets)').all();
+  if(!assetColumns.some(column=>column.name==='extracted_text'))return c.json({ok:false,database:'d1',error:'Database schema is not ready.'},503);
   await c.env.DB.prepare('SELECT 1').first();
   return c.json({ok:true,database:'d1'});
  }catch{
@@ -94,7 +106,8 @@ api.get('/api/archive',async c=>{
  }
  const posts=[];
  for(const row of postRows){const post=recordData(row,'published post');if(!post||typeof post.content!=='string')continue;try{posts.push(postSummary(post));}catch(error){console.warn('Skipping invalid published post:',error?.message||String(error));}}
- return c.json({snapshotAt:seed.snapshotAt,items:[...merged.values(),...posts],status,sources:[...sources,publicSource],syncing:false,refreshMinutes:1440});
+ const publicStatus=Object.fromEntries(Object.entries(status).map(([source,value])=>[source,{state:publicText(value?.state,20),checkedAt:value?.checkedAt||null,lastSuccess:value?.lastSuccess||null,message:publicText(value?.message,180)}]));
+ return c.json({snapshotAt:seed.snapshotAt,items:[...merged.values(),...posts].map(publicArchiveItem),status:publicStatus,sources:[...sources.map(({id,name})=>({id,name})),{id:publicSource.id,name:publicSource.name}],syncing:false,refreshMinutes:1440});
 });
 function mergeResourceItems(...collections){
  const byId=new Map(),byUrl=new Map();
@@ -118,10 +131,15 @@ api.get('/api/resources',async c=>{
  const status={};
  for(const row of statusRows){const value=recordData(row,'resource status');if(value&&row.source)status[row.source]=value;}
  for(let index=0;index<resourceSources.length;index++)if(isObject(kvDocuments[index]?.status))status[resourceSources[index].id]=kvDocuments[index].status;
- const items=mergeResourceItems(resourceSeed,storedItems,kvItems);
- const lastSuccess=Object.values(status).filter(result=>result?.state==='ok'&&result.lastSuccess).map(result=>result.lastSuccess).sort().at(-1)||null;
- return c.json({items,status,lastSuccess,refreshMinutes:1440});
+ const merged=mergeResourceItems(resourceSeed,storedItems,kvItems);
+ const items=merged.map(item=>({id:String(item.id),title:publicText(item.title,200),description:publicText(item.description,800),category:publicText(item.category,100),localTool:typeof item.localTool==='string'?item.localTool:''}));
+ const publicStatus=Object.fromEntries(Object.entries(status).map(([source,value])=>[source,{state:publicText(value?.state,20),checkedAt:value?.checkedAt||null,lastSuccess:value?.lastSuccess||null,message:publicText(value?.message,180)}]));
+ const lastSuccess=Object.values(publicStatus).filter(result=>result?.state==='ok'&&result.lastSuccess).map(result=>result.lastSuccess).sort().at(-1)||null;
+ return c.json({items,status:publicStatus,lastSuccess,refreshMinutes:1440});
 });
+function publicText(value,limit=120000){
+ return String(value??'').replace(/(?:https?:\/\/|www\.)[^\s<>\"'`]+/gi,'').slice(0,limit).trim();
+}
 function publicMirrorPath(value){
  if(typeof value!=='string')return '';
  const path=value.split(/[?#]/,1)[0];
@@ -141,7 +159,7 @@ function publicMirrorFolderChain(path){
  return [...new Set(folders)];
 }
 function publicMirrorMetadata(value){
- try{const metadata=JSON.parse(value||'{}'),path=publicMirrorPath(metadata.path);return {category:typeof metadata.category==='string'?metadata.category:'Student information',author:typeof metadata.author==='string'?metadata.author:'',section:typeof metadata.section==='string'?metadata.section:'',language:typeof metadata.language==='string'?metadata.language:'',path,folder:publicMirrorFolder(path),tags:Array.isArray(metadata.tags)?metadata.tags.filter(item=>typeof item==='string').slice(0,30):[],keywords:Array.isArray(metadata.keywords)?metadata.keywords.filter(item=>typeof item==='string').slice(0,30):[],headings:Array.isArray(metadata.headings)?metadata.headings.filter(item=>typeof item==='string').slice(0,80):[]};}
+ try{const metadata=JSON.parse(value||'{}'),path=publicMirrorPath(metadata.path);return {category:publicText(metadata.category,80)||'Student information',author:publicText(metadata.author,180),section:publicText(metadata.section,120),language:publicText(metadata.language,35),path,folder:publicMirrorFolder(path),tags:Array.isArray(metadata.tags)?metadata.tags.filter(item=>typeof item==='string').map(item=>publicText(item,120)).filter(Boolean).slice(0,30):[],keywords:Array.isArray(metadata.keywords)?metadata.keywords.filter(item=>typeof item==='string').map(item=>publicText(item,120)).filter(Boolean).slice(0,30):[],headings:Array.isArray(metadata.headings)?metadata.headings.filter(item=>typeof item==='string').map(item=>publicText(item,300)).filter(Boolean).slice(0,80):[]};}
  catch{return {category:'Student information',author:'',section:'',language:'',path:'',folder:'',tags:[],keywords:[],headings:[]};}
 }
 function publicAssetLocation(value){
@@ -178,13 +196,45 @@ api.get('/api/content',async c=>{
  if(rawFolder&&(!folder||folder!==rawFolder))return c.json({error:'This folder path is unavailable.'},400);
  const filesOnly=c.req.query('files')==='1';
  const allowedCategories=new Set(['Study materials','Admissions','Academics','News & notices','Student information']);
- const conditions=[],params=[];
- if(rawQuery){const normalized=rawQuery.toLowerCase().replace(/[\\%_]/g,'');const like='%'+normalized+'%',fileLike='%'+normalized.replace(/[^a-z0-9]+/g,' ').trim()+'%';conditions.push('(LOWER(d.title) LIKE ? OR LOWER(d.description) LIKE ? OR LOWER(d.content_text) LIKE ? OR LOWER(d.metadata) LIKE ? OR EXISTS (SELECT 1 FROM mirror_assets search_asset WHERE search_asset.document_id=d.id AND LOWER(REPLACE(REPLACE(REPLACE(search_asset.file_name,\'-\',\' \'),\'_\',\' \'),\'.\',\' \')) LIKE ?))');params.push(like,like,like,like,fileLike);}
- if(allowedCategories.has(rawCategory)){conditions.push("json_extract(d.metadata,'$.category')=?");params.push(rawCategory);}
+ const terms=contentSearchTerms(rawQuery),conditions=[],whereParams=[],scoreParams=[],excerptParams=[];
+ let scoreSql='0',excerptSql='substr(d.content_text,1,360)';
+ if(rawQuery){
+  const phrase=rawQuery.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  const scoreParts=[];
+  for(const term of terms){
+   const like='%'+term+'%',fileLike='%'+term.replace(/[^a-z0-9]+/g,' ').trim()+'%';
+   const scoreFileName="LOWER(REPLACE(REPLACE(REPLACE(score_asset.file_name,'-',' '),'_',' '),'.',' ')) LIKE ?";
+   scoreParts.push(`(CASE WHEN LOWER(d.title) LIKE ? THEN 42 ELSE 0 END + CASE WHEN LOWER(d.description) LIKE ? THEN 20 ELSE 0 END + CASE WHEN LOWER(d.content_text) LIKE ? THEN 8 ELSE 0 END + CASE WHEN LOWER(d.metadata) LIKE ? THEN 8 ELSE 0 END + CASE WHEN EXISTS (SELECT 1 FROM mirror_assets score_asset WHERE score_asset.document_id=d.id AND ${scoreFileName}) THEN 48 ELSE 0 END + CASE WHEN EXISTS (SELECT 1 FROM mirror_assets score_text WHERE score_text.document_id=d.id AND LOWER(score_text.extracted_text) LIKE ?) THEN 28 ELSE 0 END)`);
+   scoreParams.push(like,like,like,like,fileLike,like);
+  }
+  if(phrase){
+   const like='%'+phrase+'%';
+   scoreParts.push(`(CASE WHEN LOWER(d.title) LIKE ? THEN 120 ELSE 0 END + CASE WHEN LOWER(d.description) LIKE ? THEN 36 ELSE 0 END + CASE WHEN LOWER(d.content_text) LIKE ? THEN 16 ELSE 0 END + CASE WHEN LOWER(d.metadata) LIKE ? THEN 10 ELSE 0 END + CASE WHEN EXISTS (SELECT 1 FROM mirror_assets phrase_score WHERE phrase_score.document_id=d.id AND (LOWER(REPLACE(REPLACE(REPLACE(phrase_score.file_name,'-',' '),'_',' '),'.',' ')) LIKE ? OR LOWER(phrase_score.extracted_text) LIKE ?)) THEN 80 ELSE 0 END)`);
+   scoreParams.push(like,like,like,like,like,like);
+  }
+  const ftsTerms=terms.map(term=>term+'*');
+  if(phrase)ftsTerms.push('"'+phrase+'"');
+  const ftsQuery=[...new Set(ftsTerms)].join(' OR ');
+  conditions.push(ftsQuery?'d.id IN (SELECT document_id FROM mirror_search_fts WHERE mirror_search_fts MATCH ?)':'0');
+  if(ftsQuery)whereParams.push(ftsQuery);
+  scoreSql=scoreParts.length?scoreParts.join(' + '):'0';
+  const snippetTerms=terms.length?terms:(phrase?[phrase]:[]);
+  if(snippetTerms.length){
+   const position=field=>`COALESCE(${snippetTerms.map(()=>`NULLIF(instr(LOWER(${field}),?),0)`).join(',')},0)`;
+   const assetWhere=snippetTerms.map(()=>`LOWER(a.extracted_text) LIKE ?`).join(' OR ');
+   const assetPositionForCheck=position('a.extracted_text'),assetPositionForStart=position('a.extracted_text');
+   const docPositionForCheck=position('d.content_text'),docPositionForStart=position('d.content_text');
+   const assetExcerpt=`(SELECT CASE WHEN ${assetPositionForCheck}>0 THEN substr(a.extracted_text,max(1,${assetPositionForStart}-150),360) ELSE substr(a.extracted_text,1,360) END FROM mirror_assets a WHERE a.document_id=d.id AND a.extracted_text<>'' AND (${assetWhere}) ORDER BY length(a.extracted_text) DESC,a.file_name LIMIT 1)`;
+   const documentExcerpt=`CASE WHEN ${docPositionForCheck}>0 THEN substr(d.content_text,max(1,${docPositionForStart}-150),360) ELSE substr(d.content_text,1,360) END`;
+   excerptSql=`COALESCE(${assetExcerpt},${documentExcerpt})`;
+   excerptParams.push(...snippetTerms,...snippetTerms,...snippetTerms.map(term=>'%'+term+'%'),...snippetTerms,...snippetTerms);
+  }
+ }
+ if(allowedCategories.has(rawCategory)){conditions.push("json_extract(d.metadata,'$.category')=?");whereParams.push(rawCategory);}
  if(folder){
   const folderMatch=expression=>{
    if(folder==='/')return `${expression} IS NOT NULL AND substr(${expression},1,1)='/'`;
-   params.push(folder,folder,folder);
+   whereParams.push(folder,folder,folder);
    return `(${expression}=? OR substr(${expression},1,length(?)+1)=? || '/')`;
   };
   const documentPath="json_extract(d.metadata,'$.path')",assetPath="json_extract(folder_asset.metadata,'$.sourcePath')";
@@ -192,12 +242,12 @@ api.get('/api/content',async c=>{
  }
  if(filesOnly)conditions.push('EXISTS (SELECT 1 FROM mirror_assets file_asset WHERE file_asset.document_id=d.id)');
  const filter=conditions.length?'WHERE '+conditions.join(' AND '):'';
- params.push(limit+1,offset);
- const rows=await records(c.env,`SELECT d.id,d.title,d.description,d.content_type,d.source_published_at,d.source_modified_at,d.metadata,substr(d.content_text,1,360) AS excerpt,
+ const rows=await records(c.env,`SELECT d.id,d.title,d.description,d.content_type,d.source_published_at,d.source_modified_at,d.metadata,${excerptSql} AS excerpt,${scoreSql} AS match_score,
   (SELECT count(*) FROM mirror_assets a WHERE a.document_id=d.id) AS asset_count FROM mirror_documents d ${filter}
-  ORDER BY COALESCE(d.source_published_at,d.source_modified_at,d.last_seen_at) DESC,d.id LIMIT ? OFFSET ?`,...params);
- const hasMore=rows.length>limit,items=rows.slice(0,limit).map(row=>({id:row.id,title:row.title,description:row.description,excerpt:row.excerpt,contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,assetCount:row.asset_count,metadata:publicMirrorMetadata(row.metadata)}));
- return c.json({items,query:rawQuery,category:allowedCategories.has(rawCategory)?rawCategory:'',folder,filesOnly,offset,limit,nextOffset:hasMore?offset+limit:null,hasMore});
+  ORDER BY match_score DESC,COALESCE(d.source_published_at,d.source_modified_at,d.last_seen_at) DESC,d.id LIMIT ? OFFSET ?`,...excerptParams,...scoreParams,...whereParams,limit+1,offset);
+ const hasMore=rows.length>limit,items=rows.slice(0,limit).map(row=>({id:row.id,title:publicText(row.title,500)||'Indexed public document',description:publicText(row.description,1200),excerpt:publicText(row.excerpt,600),contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,assetCount:row.asset_count,metadata:publicMirrorMetadata(row.metadata)}));
+ const answer=rawQuery&&offset===0?buildGroundedAnswer(rawQuery,items,{filesOnly,resources:resourceSeed}):null;
+ return c.json({items,query:publicText(rawQuery,160),category:allowedCategories.has(rawCategory)?rawCategory:'',folder,filesOnly,filesAvailable:Boolean(c.env.CONTENT),answer,offset,limit,nextOffset:hasMore?offset+limit:null,hasMore});
 });
 api.get('/api/content/assets/:id',async c=>{
  const id=c.req.param('id');if(!/^[a-f0-9]{32}$/i.test(id))return c.json({error:'This file is unavailable.'},404);
@@ -212,8 +262,8 @@ api.get('/api/content/:id',async c=>{
  const id=c.req.param('id');if(!/^[a-f0-9]{32}$/i.test(id))return c.json({error:'This document is unavailable.'},404);
  const row=await statement(c.env,'SELECT id,title,description,content_text,content_type,source_published_at,source_modified_at,metadata FROM mirror_documents WHERE id=?',id).first();
  if(!row)return c.json({error:'This document is unavailable.'},404);
- const assets=await records(c.env,'SELECT id,file_name,content_type,byte_size,metadata FROM mirror_assets WHERE document_id=? ORDER BY file_name,id',id);
- return c.json({id:row.id,title:row.title,description:row.description,content:row.content_text,contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,metadata:publicMirrorMetadata(row.metadata),assets:assets.map(asset=>({id:asset.id,fileName:asset.file_name,contentType:asset.content_type,byteSize:asset.byte_size,...publicAssetLocation(asset.metadata),downloadUrl:'/api/content/assets/'+asset.id}))});
+ const assets=await records(c.env,'SELECT id,file_name,content_type,byte_size,metadata,extracted_text FROM mirror_assets WHERE document_id=? ORDER BY file_name,id',id);
+ return c.json({id:row.id,title:publicText(row.title,500),description:publicText(row.description,1200),content:publicText(row.content_text),contentType:row.content_type,publishedAt:row.source_published_at,modifiedAt:row.source_modified_at,metadata:publicMirrorMetadata(row.metadata),assets:assets.map(asset=>({id:asset.id,fileName:publicText(asset.file_name,180),contentType:asset.content_type,byteSize:asset.byte_size,textExcerpt:publicText(asset.extracted_text,8000),textTruncated:String(asset.extracted_text||'').length>8000,...publicAssetLocation(asset.metadata),downloadUrl:'/api/content/assets/'+asset.id}))});
 });
 api.get('/api/posts/:id',async c=>{
  const row=await statement(c.env,"SELECT data FROM posts WHERE id=? AND status='published'",c.req.param('id')).first();return row?c.json(JSON.parse(row.data)):c.json({error:'This post is unavailable.'},404);

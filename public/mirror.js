@@ -6,6 +6,7 @@
   const folderInput = $('mirror-folder');
   const filesInput = $('mirror-files');
   const results = $('mirror-results');
+  const answerPanel = $('mirror-answer');
   if (!searchForm || !results) return;
   const params = new URLSearchParams(location.search);
   const requestedCategory = params.get('category') || '';
@@ -61,6 +62,36 @@
       results.innerHTML = `<div class="mirror-empty"><h2>${title}</h2><p>${message}</p><a href="/mirror.html">Browse all local content →</a></div>`;
     }
   }
+  function localHref(value) {
+    try {
+      const url = new URL(String(value || ''), location.origin);
+      return url.origin === location.origin ? url.pathname + url.search + url.hash : '';
+    } catch { return ''; }
+  }
+  function renderAnswer(answer) {
+    if (!answerPanel) return;
+    if (!answer || typeof answer.summary !== 'string') {
+      answerPanel.hidden = true;
+      answerPanel.replaceChildren();
+      return;
+    }
+    const evidence = Array.isArray(answer.evidence) ? answer.evidence : [];
+    const suggestions = Array.isArray(answer.suggestions) ? answer.suggestions : [];
+    const evidenceHtml = evidence.map(item => {
+      const id = /^[a-f0-9]{32}$/i.test(String(item?.id || '')) ? item.id : '';
+      if (!id) return '';
+      const href = escape(collectionHref(id));
+      return `<a class="mirror-answer-evidence" href="${href}"><strong>${escape(item.title || 'Indexed public document')}</strong><span>${escape(item.excerpt || '')}</span><small>Open the local record →</small></a>`;
+    }).join('');
+    const suggestionsHtml = suggestions.map(item => {
+      const href = localHref(item?.href);
+      if (!href || !href.startsWith('/') || href.startsWith('//')) return '';
+      return `<a class="mirror-answer-suggestion" href="${escape(href)}"><strong>${escape(item.title || 'Local workspace')}</strong><span>${escape(item.description || '')}</span></a>`;
+    }).join('');
+    const title = answer.state === 'matched' ? 'Answer from the local collection' : 'No indexed match yet';
+    answerPanel.innerHTML = `<div class="mirror-answer-heading"><span class="eyebrow">EVIDENCE-BASED RESPONSE</span><h2>${title}</h2><p>${escape(answer.summary)}</p></div>${evidenceHtml ? `<div class="mirror-answer-list"><h3>Supporting public material</h3>${evidenceHtml}</div>` : ''}${suggestionsHtml ? `<div class="mirror-answer-list"><h3>Related local workspaces</h3>${suggestionsHtml}</div>` : ''}`;
+    answerPanel.hidden = false;
+  }
   async function load(append = false) {
     if (busy) return;
     busy = true;
@@ -88,6 +119,7 @@
       const payload = await response.json();
       if (!Array.isArray(payload.items)) throw new Error('Collection response is invalid');
       renderResults(payload.items, append);
+      if (!append) renderAnswer(payload.answer);
       hasMore = Boolean(payload.hasMore);
       offset = Number.isInteger(payload.nextOffset) ? payload.nextOffset : start + payload.items.length;
       $('mirror-more').hidden = !hasMore;
@@ -95,7 +127,7 @@
       $('mirror-count').textContent = `${payload.items.length ? `${total}${hasMore ? '+' : ''}` : '0'} ${filesOnly ? 'downloadable file result' : 'result'}${total === 1 ? '' : 's'}${query ? ` for “${query}”` : ''}`;
       updateUrl();
     } catch {
-      if (!append) results.replaceChildren();
+      if (!append) { results.replaceChildren(); renderAnswer(null); }
       $('mirror-count').textContent = 'The collection could not be loaded right now.';
       $('mirror-more').hidden = true;
     } finally {
@@ -151,7 +183,10 @@
     const assets = Array.isArray(document.assets) ? document.assets.filter(asset => /^[a-f0-9]{32}$/i.test(asset.id || '')) : [];
     if (assets.length) {
       $('detail-assets').hidden = false;
-      $('detail-asset-list').innerHTML = assets.map(asset => `<a class="mirror-asset" href="/api/content/assets/${encodeURIComponent(asset.id)}"><span aria-hidden="true">↓</span><span><strong>${escape(asset.fileName || 'Study file')}</strong><small>${escape(asset.contentType || 'Download')}${Number.isFinite(Number(asset.byteSize)) && Number(asset.byteSize) > 0 ? ` · ${(Number(asset.byteSize) / 1048576).toFixed(1)} MB` : ''}${asset.folder ? ` · Folder ${escape(asset.folder)}` : ''}</small></span></a>`).join('');
+      $('detail-asset-list').innerHTML = assets.map(asset => {
+        const preview = String(asset.textExcerpt || '').trim();
+        return `<div class="mirror-asset-record"><a class="mirror-asset" href="/api/content/assets/${encodeURIComponent(asset.id)}"><span aria-hidden="true">↓</span><span><strong>${escape(asset.fileName || 'Study file')}</strong><small>${escape(asset.contentType || 'Download')}${Number.isFinite(Number(asset.byteSize)) && Number(asset.byteSize) > 0 ? ` · ${(Number(asset.byteSize) / 1048576).toFixed(1)} MB` : ''}${asset.folder ? ` · Folder ${escape(asset.folder)}` : ''}</small></span></a>${preview ? `<details class="mirror-asset-text"><summary>Read indexed text${asset.textTruncated ? ' preview' : ''}</summary><p>${escape(preview)}</p></details>` : ''}</div>`;
+      }).join('');
     }
     updateUrl(id);
   }
