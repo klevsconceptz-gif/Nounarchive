@@ -24,6 +24,8 @@ test('mirror URL policy only accepts approved HTTPS hosts and excludes private r
  assert.equal(normalizeMirrorUrl(mirrorUrl,'http://bbcnoun.com.ng/notes'),null);
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/results.php?matric=123'),null,'direct result scripts remain private');
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/results-checker/lookup'),null,'interactive result-checking routes remain private');
+ assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/results/lookup'),null,'slash-separated interactive result lookups remain private');
+ assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/results/checker'),null,'slash-separated result checkers remain private');
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/student-results'),null,'student-level result routes remain private');
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/results/2026-exam-release-notice'),'https://bbcnoun.com.ng/results/2026-exam-release-notice','public result notices can be mirrored');
  assert.equal(normalizeMirrorUrl(mirrorUrl,'https://bbcnoun.com.ng/%73tudent-results/student.pdf'),null,'encoded student-result routes are excluded too');

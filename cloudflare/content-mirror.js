@@ -28,7 +28,7 @@ const CONTENT_TYPES={
 };
 const SAFE_CONTENT_TYPES=new Set(Object.values(CONTENT_TYPES).concat(['application/x-zip-compressed','application/octet-stream']));
 // Public result notices can be mirrored; interactive result lookups and student-result routes remain excluded.
-const PRIVATE_PATH=/(?:^|\/)(?:wp-admin|wp-login\.php|xmlrpc\.php|login|logout|register|signup|account|dashboard|student-portal|portal|student[-_]results?(?:[-_]?(?:checker|lookup|portal))?|results?\.php|results?[-_]?(?:checker|lookup|portal|login|check|search)|check[-_]?result|checker)(?:\.php)?(?:\/|$)/i;
+const PRIVATE_PATH=/(?:^|\/)(?:wp-admin|wp-login\.php|xmlrpc\.php|login|logout|register|signup|account|dashboard|student-portal|portal|student[-_]results?(?:[-_]?(?:checker|lookup|portal))?|results?\.php|results?[-_]?(?:checker|lookup|portal|login|check|search)|results?\/(?:checker|lookup|portal|login|check|search|student(?:[-_]results?)?)|check[-_]?result|checker)(?:\.php)?(?:\/|$)/i;
 const parser=new XMLParser({ignoreAttributes:false,trimValues:true,processEntities:false});
 const statement=(env,sql,...values)=>env.DB.prepare(sql).bind(...values);
 const records=async(env,sql,...values)=>(await statement(env,sql,...values).all()).results;
