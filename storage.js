@@ -70,7 +70,7 @@ export function openStorage(filename = process.env.DATABASE_PATH || 'data/nounar
  for (const post of posts) insertPost.run(post.id,post.status,post.publishedAt || null,post.updatedAt,JSON.stringify(post));
  });
  return {
- initialize({archivePath='data/archive.json',seedPath='data/seed.json',postsPath='data/posts.json',resourcePath='public/resources.json'}={}) {
+ initialize({archivePath='data/archive.json',seedPath='data/seed.json',postsPath='data/posts.json',resourcePath='data/resources-seed.json'}={}) {
  // Import only once; later changes to legacy files cannot overwrite the database.
  db.transaction(()=>{
  if (!db.prepare('SELECT version FROM schema_migrations WHERE version=2').get()) {

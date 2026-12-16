@@ -7,7 +7,7 @@ Choose **one** web deployment: Worker (recommended, simplest) or Pages. Both ser
 - `wrangler.jsonc`: complete Worker + static assets + D1 + KV + R2 + daily Cron Trigger.
 - `wrangler.pages.jsonc`: Pages configuration template with the same D1/KV/R2 bindings; `pages:build` stages it with the frontend and an advanced-mode Functions Worker in `dist/pages-site`.
 - `wrangler.scheduler.jsonc`: daily collector for the Pages option (Pages itself has no scheduled handler), bound to the same D1 database, KV namespace and R2 bucket.
-- Migrations `0001`–`0004`: news/resources, posts/admin, crawl queue and page text, file metadata, and private encrypted-results tables.
+- Migrations `0001`–`0005`: news/resources, posts/admin, crawl queue and page text, file metadata, private encrypted-results tables, and extracted public-file text for search.
 - Cookie auth, CSRF protection, draft privacy and single-row post updates, without filesystem or native SQLite dependencies in the edge bundle.
 
 Local builds do not create remote resources, install secrets, or deploy production. The supplied KV namespace ID `d54d022f45014955a5c21a5024ac5720` is configured as binding `kv` in all Wrangler targets; it is an identifier, not a secret, and must belong to the deploying account. The R2 binding `CONTENT` points to `nounarchive`; create that bucket in the same account before deployment (`npx wrangler r2 bucket create nounarchive` is an alternative to the dashboard). It has no public bucket URL. The GitHub production workflow injects `D1_DATABASE_ID` before applying migrations and deploying; direct CLI deployments must configure the actual D1 UUID for the target account. Cloudflare account access is required for remote operations. Use the dashboard/CLI for secrets; never paste them into chat or commit them.
@@ -121,7 +121,7 @@ For local cron testing with the installed Wrangler version, run `npm run cf:dev`
 
 ## 6. Launch checks
 
-1. `/api/health` returns `{"ok":true,"database":"d1"}` only after all required tables exist; it returns HTTP 503 if D1 is reachable but migrations are incomplete.
+1. `/api/health` returns `{"ok":true,"database":"d1"}` only after the required tables and searchable-file-text column exist; it returns HTTP 503 if D1 is reachable but migrations are incomplete.
 2. `/api/archive` returns the news archive; `/mirror.html` searches local mirrored text, with `files=1` filtering to downloadable items, and `/api/content/...` file downloads remain on the Nounarchive origin.
 3. `/admin.html` signs in with your configured password.
 4. A saved draft is absent from `/api/archive` and its `/api/posts/<id>` returns 404.

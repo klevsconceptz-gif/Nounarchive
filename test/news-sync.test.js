@@ -55,7 +55,7 @@ test('Node and both Cloudflare deployment targets refresh the archive daily',asy
  assert.equal(REFRESH_MS,86400000);
  for(const file of ['wrangler.jsonc','wrangler.scheduler.jsonc'])assert.deepEqual(JSON.parse(await readFile(file,'utf8')).triggers.crons,['0 0 * * *']);
  assert.match(await readFile('server.js','utf8'),/setInterval\(.*REFRESH_MS/);
- assert.match(await readFile('server.js','utf8'),/api\/resources.*refreshMinutes: Math.round\(REFRESH_MS \/ 60_000\)/);
+ assert.match(await readFile('server.js','utf8'),/app\.get\('\/api\/resources'[\s\S]*refreshMinutes:Math\.round\(REFRESH_MS\/60_000\)/);
  assert.match(await readFile('server.js','utf8'),/refreshResourceArchive/);
  for(const file of ['cloudflare/worker.js','cloudflare/scheduler.js'])assert.match(await readFile(file,'utf8'),/scheduled\(event,env,ctx\).*waitUntil\(syncSources\(env\)\)/);
  assert.match(await readFile('cloudflare/api.js','utf8'),/resourceSources\.map\(source=>syncResourceSource\(env,source\)\)/);

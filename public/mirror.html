@@ -24,11 +24,11 @@
     <section class="mirror-intro" id="mirror-intro">
       <div class="eyebrow">THE NOUNARCHIVE COLLECTION</div>
       <h1>Find the information<br>you came for.</h1>
-      <p>Search local study materials, academic information, notices and student guides.</p>
+      <p>Questions, course files, past papers and public results notices appear only when found in the public collection. Matches use indexed text; individual student records and image-only scans are excluded.</p>
       <form id="mirror-search" class="mirror-search" role="search">
         <label class="sr-only" for="mirror-query">Search the content archive</label>
         <span aria-hidden="true">⌕</span>
-        <input id="mirror-query" type="search" maxlength="160" placeholder="Search courses, questions, notices…">
+        <input id="mirror-query" type="search" maxlength="160" placeholder="Search courses, questions, past papers, results notices…">
         <button type="submit">Search <span aria-hidden="true">→</span></button>
       </form>
     </section>
@@ -47,6 +47,7 @@
         <select id="mirror-folder"><option value="">All folders</option></select>
         <label class="mirror-files-toggle" for="mirror-files"><input id="mirror-files" type="checkbox"> Downloadable files only</label>
       </div>
+      <section id="mirror-answer" class="mirror-answer" aria-live="polite" hidden></section>
       <div class="mirror-result-head"><p id="mirror-count" role="status">Loading the collection…</p><button id="mirror-clear" type="button" hidden>Clear filters</button></div>
       <div id="mirror-results" class="mirror-results" aria-live="polite"></div>
       <button id="mirror-more" class="mirror-more" type="button" hidden>Show more</button>
