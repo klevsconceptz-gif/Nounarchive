@@ -55,15 +55,24 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
-          ADMIN_PASSWORD_HASH: ${{ vars.Admin_password_hash || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}
+          ADMIN_PASSWORD_HASH: ${{ vars.Admin_password_hash || secrets.ADMIN_PASSWORD_HASH || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}
         working-directory: ${{ github.workspace }}
         run: |
           node --input-type=module - <<'JS'
-          for (const name of ['CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID','ADMIN_PASSWORD_HASH']) {
-            if (!process.env[name]) throw new Error('Missing production environment setting: '+name);
+          const missing=['CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID','ADMIN_PASSWORD_HASH'].filter(name=>!process.env[name]);
+          if (missing.length) {
+            console.log('::error title=Missing production setting::Required deployment setting(s) are missing or unavailable to this workflow: '+missing.join(', ')+'.');
+            process.exit(1);
           }
-          if (!/^pbkdf2-sha256\$100000\$[a-f0-9]{64}\$[a-f0-9]{64}$/.test(process.env.ADMIN_PASSWORD_HASH)) throw new Error('Invalid admin password hash format.');
+          if (!/^pbkdf2-sha256\$100000\$[a-f0-9]{64}\$[a-f0-9]{64}$/.test(process.env.ADMIN_PASSWORD_HASH)) {
+            console.log('::error title=Invalid admin hash::ADMIN_PASSWORD_HASH must be the complete pbkdf2-sha256$100000$<64 lowercase hex>$<64 lowercase hex> value.');
+            process.exit(1);
+          }
           JS
+          if [[ -n "$D1_DATABASE_ID" && ! "$D1_DATABASE_ID" =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ ]]; then
+            echo "::error title=Invalid D1 database ID::D1_DATABASE_ID must be a D1 database UUID."
+            exit 1
+          fi
           if [[ -n "$D1_DATABASE_ID" ]]; then
             npm run cf:configure -- "$D1_DATABASE_ID"
           else
@@ -83,7 +92,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          ADMIN_PASSWORD_HASH: ${{ vars.Admin_password_hash || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}
+          ADMIN_PASSWORD_HASH: ${{ vars.Admin_password_hash || secrets.ADMIN_PASSWORD_HASH || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}
           STUDENT_RESULTS_ENCRYPTION_KEY: ${{ secrets.STUDENT_RESULTS_ENCRYPTION_KEY }}
         working-directory: ${{ github.workspace }}
         run: |
@@ -97,7 +106,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          ADMIN_PASSWORD_HASH: ${{ vars.Admin_password_hash || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}
+          ADMIN_PASSWORD_HASH: ${{ vars.Admin_password_hash || secrets.ADMIN_PASSWORD_HASH || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}
           STUDENT_RESULTS_ENCRYPTION_KEY: ${{ secrets.STUDENT_RESULTS_ENCRYPTION_KEY }}
           DEPLOY_BRANCH: ${{ github.ref_name }}
         working-directory: ${{ github.workspace }}

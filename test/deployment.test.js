@@ -90,9 +90,17 @@ test('Cloudflare targets redact query strings, persist invocation logs, and enab
  }
 });
 
-test('deployment accepts the production admin-hash variable with the legacy secret as fallback',async()=>{
+test('deployment accepts the production admin-hash variable and common/legacy secret fallbacks',async()=>{
  const workflow=parse(await readFile('.github/workflows/deploy-cloudflare.yml','utf8'));
  const steps=workflow.jobs.deploy.steps.filter(step=>step.env?.ADMIN_PASSWORD_HASH);
  assert.equal(steps.length,3);
- for(const step of steps)assert.equal(step.env.ADMIN_PASSWORD_HASH,'${{ vars.Admin_password_hash || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}');
+ for(const step of steps)assert.equal(step.env.ADMIN_PASSWORD_HASH,'${{ vars.Admin_password_hash || secrets.ADMIN_PASSWORD_HASH || secrets.CLOUDFLARE_ADMIN_PASSWORD_HASH }}');
+});
+
+test('deployment preflight reports actionable setting errors without exposing values',async()=>{
+ const workflow=parse(await readFile('.github/workflows/deploy-cloudflare.yml','utf8'));
+ const validation=workflow.jobs.deploy.steps.find(step=>step.name==='Validate deployment settings');
+ assert.match(validation.run,/::error title=Missing production setting::/);
+ assert.match(validation.run,/::error title=Invalid admin hash::/);
+ assert.match(validation.run,/::error title=Invalid D1 database ID::/);
 });

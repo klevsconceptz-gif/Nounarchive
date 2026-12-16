@@ -49,7 +49,8 @@ Add these environment secrets:
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | Replacement Cloudflare token |
 | `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID |
-| `CLOUDFLARE_ADMIN_PASSWORD_HASH` (legacy fallback) | Complete generated admin hash, only if the preferred variable is not configured |
+| `ADMIN_PASSWORD_HASH` (supported secret alias) | Complete generated admin hash; used if the preferred variable is not configured |
+| `CLOUDFLARE_ADMIN_PASSWORD_HASH` (legacy fallback) | Complete generated admin hash; used if neither the preferred variable nor `ADMIN_PASSWORD_HASH` secret is configured |
 | `STUDENT_RESULTS_ENCRYPTION_KEY` | 32-byte base64url key from `npm run results:key`; keep a secure backup |
 
 Add these environment variables:
@@ -108,7 +109,7 @@ Passing local tests confirms implementation behavior; this checklist confirms yo
 |---|---|
 | D1 error 10021 / invalid `database_id` | Check GitHub `production` variable `D1_DATABASE_ID`; it must be a real D1 UUID in the token's account. Run the workflow, not a direct unconfigured `wrangler deploy`. |
 | Job skipped | Run from `main`; permit `main` in the production environment rules. |
-| Missing setting | Check the preferred `Admin_password_hash` environment variable or the legacy `CLOUDFLARE_ADMIN_PASSWORD_HASH` environment secret fallback. |
+| Missing setting | Check `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, and the admin hash under `Admin_password_hash` (variable), `ADMIN_PASSWORD_HASH` (secret alias), or `CLOUDFLARE_ADMIN_PASSWORD_HASH` (legacy secret fallback). The workflow emits a setting-specific error annotation without exposing values. |
 | Invalid hash format | Regenerate with `cf:admin-hash`; store the entire output hash without quotes or whitespace. |
 | Admin says not configured | Confirm the final secret-install step succeeded on the same Worker/Pages project that serves the URL. |
 | Incorrect password | Use the authorized current password. Do not replace it unless the admin explicitly requests a change. |
