@@ -131,7 +131,8 @@ for (const [label,scriptPath] of [['Worker','dist/worker/worker.js'],['Pages','d
  const archiveResponse=await request('/archive');const archive=await archiveResponse.json();assert.equal(archive.items.length,snapshot.items.length);assert.equal(archive.refreshMinutes,1440);
  const resourceResponse=await request('/resources');assert.equal(resourceResponse.status,200);const resourceArchive=await resourceResponse.json();assert.ok(resourceArchive.items.length>=50);assert.ok(resourceArchive.items.every(item=>item.id&&item.localTool&&!('url' in item)&&!('source' in item)));
  assert.equal((await request('/admin/posts')).status,401);
- const login=await request('/admin/login','POST',{password});assert.equal(login.status,200);assert.match(login.headers.get('set-cookie'),/Secure/);cookie=login.headers.get('set-cookie').split(';')[0];csrf=(await login.json()).csrf;
+ const wrongUsername=await request('/admin/login','POST',{username:'wrong',password});assert.equal(wrongUsername.status,401);
+ const login=await request('/admin/login','POST',{username:'Administrator',password});assert.equal(login.status,200);assert.match(login.headers.get('set-cookie'),/Secure/);cookie=login.headers.get('set-cookie').split(';')[0];csrf=(await login.json()).csrf;
  const fields={title:'A direct community announcement',content:'Useful information published directly for NOUN students.',category:'Campus news',status:'draft'};
  assert.equal((await request('/admin/posts','POST',fields,'invalid')).status,403);
  const created=await request('/admin/posts','POST',fields);assert.equal(created.status,201);const post=await created.json();
@@ -142,8 +143,8 @@ for (const [label,scriptPath] of [['Worker','dist/worker/worker.js'],['Pages','d
  assert.equal((await request('/admin/posts/'+post.id,'PUT',fields)).status,200);assert.equal((await request('/posts/'+post.id)).status,404);
  assert.equal((await request('/admin/posts/'+post.id,'DELETE')).status,200);
  assert.equal((await request('/admin/logout','POST')).status,200);assert.equal((await request('/admin/posts')).status,401);
- for(let i=0;i<5;i++)assert.equal((await request('/admin/login','POST',{password:'wrong'})).status,401);
- assert.equal((await request('/admin/login','POST',{password})).status,429);
+ for(let i=0;i<5;i++)assert.equal((await request('/admin/login','POST',{username:'Administrator',password:'wrong'})).status,401);
+ assert.equal((await request('/admin/login','POST',{username:'Administrator',password})).status,429);
  }finally{await mf.dispose();}
 });
 
@@ -155,14 +156,14 @@ for(const [label,scriptPath] of [['Worker','dist/worker/worker.js'],['Pages','di
  try{
  const db=await mf.getD1Database('DB');for(const file of ['0001_initial.sql','0002_admin_recovery.sql','0003_resources.sql','0004_content_mirror.sql','0005_searchable_file_text.sql'])for(const sql of (await readFile('cloudflare/migrations/'+file,'utf8')).split(';').map(s=>s.trim()).filter(Boolean))await db.prepare(sql).run();
  const request=(path,body,cookie='',admin='1')=>mf.dispatchFetch('https://nounarchive.test/api/admin'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.3','X-Nounarchive-Admin':admin,Cookie:cookie},...(body?{body:JSON.stringify(body)}:{})});
- const login=await request('/login',{password});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
+ const login=await request('/login',{username:'Administrator',password});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
  assert.equal((await request('/password-reset',{token,newPassword},'','0')).status,403);
  assert.equal((await request('/password-reset',{token:randomToken(),newPassword})).status,400);
  assert.equal((await request('/password-reset',{token,newPassword:'short'})).status,400);
  const results=await Promise.all([request('/password-reset',{token,newPassword}),request('/password-reset',{token,newPassword})]);assert.deepEqual(results.map(r=>r.status).sort(),[200,400]);
  assert.equal((await request('/session',null,cookie)).status,401);
- assert.equal((await request('/login',{password})).status,401);
- const signedIn=await request('/login',{password:newPassword});assert.equal(signedIn.status,200);const newCookie=signedIn.headers.get('set-cookie').split(';')[0];
+ assert.equal((await request('/login',{username:'Administrator',password})).status,401);
+ const signedIn=await request('/login',{username:'Administrator',password:newPassword});assert.equal(signedIn.status,200);const newCookie=signedIn.headers.get('set-cookie').split(';')[0];
  assert.equal((await request('/session',null,newCookie)).status,200);
  assert.equal((await request('/password-reset',{token,newPassword:'a different new password'})).status,400);
  const row=await db.prepare('SELECT password_hash FROM admin_credentials WHERE id=1').first();assert.notEqual(row.password_hash,hash);assert.ok(await (await import('../security.js')).verifyPassword(newPassword,row.password_hash));
@@ -192,9 +193,9 @@ for(const [label,scriptPath] of [['Worker','dist/worker/worker.js'],['Pages','di
  try{
  const db=await mf.getD1Database('DB');for(const file of ['0001_initial.sql','0002_admin_recovery.sql','0003_resources.sql','0004_content_mirror.sql','0005_searchable_file_text.sql'])for(const sql of (await readFile('cloudflare/migrations/'+file,'utf8')).split(';').map(s=>s.trim()).filter(Boolean))await db.prepare(sql).run();
  const post=(path,body)=>mf.dispatchFetch('https://nounarchive.test/api/admin'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify(body)});
- assert.equal((await post('/login',{password:'not-configured-password'})).status,503);
+ assert.equal((await post('/login',{username:'Administrator',password:'not-configured-password'})).status,503);
  assert.equal((await post('/password-reset',{token:'',newPassword:'new-bootstrap-password'})).status,400);
  assert.equal((await post('/password-reset',{token,newPassword:'new-bootstrap-password'})).status,200);
- assert.equal((await post('/login',{password:'new-bootstrap-password'})).status,200);
+ assert.equal((await post('/login',{username:'Administrator',password:'new-bootstrap-password'})).status,200);
  }finally{await mf.dispose();}
 });

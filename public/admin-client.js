@@ -85,7 +85,7 @@ async function importResults(){
  finally{busy=false;$('results-import').disabled=false;}
 }
 async function enter(){posts=await api('/posts');$('login-panel').hidden=true;$('workspace').hidden=false;edit();await loadResultBatches();}
-$('login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{const result=await api('/login',{method:'POST',body:JSON.stringify({password:$('password').value})});csrf=result.csrf;$('password').value='';await enter();message('Signed in. Welcome to your editorial desk.');}catch(e){message(e.message,true);}finally{button.disabled=false;}});
+$('login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{const result=await api('/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});csrf=result.csrf;$('password').value='';await enter();message('Signed in. Welcome to your editorial desk.');}catch(e){message(e.message,true);}finally{button.disabled=false;}});
 $('open-reset').addEventListener('click',()=>{$('login-panel').hidden=true;$('reset-panel').hidden=false;message('');$('password').value='';$('reset-token').focus();});
 $('cancel-reset').addEventListener('click',()=>{showLogin();message('');$('password').focus();});
 $('reset-form').addEventListener('submit',async e=>{

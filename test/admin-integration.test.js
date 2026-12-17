@@ -16,8 +16,9 @@ test('admin lifecycle protects drafts, enforces CSRF, persists publication and d
  let cookie='',csrf='';
  const request=(path,method='GET',body,authenticated=true,withCsrf=true)=>fetch(base+path,{method,headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1',...(authenticated?{Cookie:cookie}:{}),...(withCsrf?{'X-CSRF-Token':csrf}:{})},...(body?{body:JSON.stringify(body)}:{})});
  assert.equal((await request('/admin/posts')).status,401);
- assert.equal((await request('/admin/login','POST',{password:'wrong'})).status,401);
- let response=await request('/admin/login','POST',{password:'test-only-password-long'});assert.equal(response.status,200);
+ assert.equal((await request('/admin/login','POST',{username:'wrong',password:'test-only-password-long'})).status,401);
+ assert.equal((await request('/admin/login','POST',{username:'Administrator',password:'wrong'})).status,401);
+ let response=await request('/admin/login','POST',{username:'Administrator',password:'test-only-password-long'});assert.equal(response.status,200);
  cookie=response.headers.get('set-cookie').split(';')[0];csrf=(await response.json()).csrf;
  const fields={title:'An important campus notice',content:'This is a full direct update for the NOUN student community.',category:'Campus news',status:'draft'};
  assert.equal((await request('/admin/posts','POST',fields,true,false)).status,403);
