@@ -1,7 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { openStorage } from './storage.js';
-import {digest,verifyPassword as verifyPortablePassword} from './cloudflare/security.js';
+import {DEFAULT_ADMIN_USERNAME,digest,verifyPassword as verifyPortablePassword} from './cloudflare/security.js';
 import {checkRecoveryToken,validNewPassword,makePasswordHash} from './admin-recovery.js';
 export { categories, validatePost } from './post-validation.js';
 import { validatePost } from './post-validation.js';
@@ -53,7 +53,9 @@ export async function installAdmin(app, storage) {
  if(!attempt || attempt.until<now) attempt={count:0,until:now+15*60*1000};
  if(attempt.count>=5) return res.status(429).json({error:'Too many login attempts. Try again in 15 minutes.'});
  attempt.count++; attempts.set(ip,attempt);
- if(!(activeHash?await verifyPortablePassword(req.body?.password,activeHash):verifyPassword(req.body?.password,credential))) return res.status(401).json({error:'Incorrect password.'});
+ const validUsername=req.body?.username===DEFAULT_ADMIN_USERNAME;
+ const validPassword=activeHash?await verifyPortablePassword(req.body?.password,activeHash):verifyPassword(req.body?.password,credential);
+ if(!validUsername||!validPassword) return res.status(401).json({error:'Incorrect username or password.'});
  attempts.delete(ip); const token=randomBytes(32).toString('hex'), csrf=randomBytes(24).toString('hex');
  sessions.set(token,{csrf,expires:now+lifetime,version:await digest(activeHash||baseVersion)});
  const secure=req.secure || req.get('x-forwarded-proto')==='https';

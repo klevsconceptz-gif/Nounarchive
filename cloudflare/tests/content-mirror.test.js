@@ -154,7 +154,7 @@ test('student results import is authenticated, encrypted at rest, paginated and 
   const request=(path,method='GET',body,token='')=>mf.dispatchFetch('https://nounarchive.test/api'+path,{method,headers:{'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.17','X-Nounarchive-Admin':'1','X-CSRF-Token':token,Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})});
   let cookie='';
   assert.equal((await request('/admin/student-results/batches')).status,401);
-  const login=await request('/admin/login','POST',{password});assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];const csrf=(await login.json()).csrf;
+  const login=await request('/admin/login','POST',{username:'Administrator',password});assert.equal(login.status,200);cookie=login.headers.get('set-cookie').split(';')[0];const csrf=(await login.json()).csrf;
   const created=await request('/admin/student-results/batches','POST',{format:'json',totalRecords:2},csrf);assert.equal(created.status,201);const {batchId}=await created.json();
   const records=[{studentName:'Private Example',matricNumber:'NOU12345678',course:'ABC101',grade:'A'},{studentName:'Private Other',matricNumber:'NOU87654321',course:'XYZ202',grade:'B'}];
   const imported=await request(`/admin/student-results/batches/${batchId}/import`,'POST',{offset:0,records},csrf);assert.equal(imported.status,200);assert.deepEqual(await imported.json(),{batchId,importedRecords:2,totalRecords:2,complete:true});

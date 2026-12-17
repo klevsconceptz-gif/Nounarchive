@@ -123,7 +123,7 @@ For local cron testing with the installed Wrangler version, run `npm run cf:dev`
 
 1. `/api/health` returns `{"ok":true,"database":"d1"}` only after the required tables and searchable-file-text column exist; it returns HTTP 503 if D1 is reachable but migrations are incomplete.
 2. `/api/archive` returns the news archive; `/mirror.html` searches local mirrored text, with `files=1` filtering to downloadable items, and `/api/content/...` file downloads remain on the Nounarchive origin.
-3. `/admin.html` signs in with your configured password.
+3. `/admin.html` signs in with username `Administrator` and your configured password.
 4. A saved draft is absent from `/api/archive` and its `/api/posts/<id>` returns 404.
 5. Publish the draft; verify it appears in the feed and opens a full article page.
 6. Sign out; admin API calls return 401.

@@ -4,7 +4,7 @@
 
 **Choose `worker` for the simplest complete deployment.** The Worker serves the public website, `/admin.html`, article pages, searchable local page mirror and APIs. D1 stores mirrored text/metadata, posts, admin sessions and encrypted private results; R2 stores supported course/past-question files. Cron refreshes the news, resource listings and mirror queue daily. No separate admin hosting is necessary.
 
-The admin panel supports password login, editorial posts, and authenticated CSV/JSON result import/review/deletion. There is one admin role/password, not public admin registration. Student results stay encrypted in D1 and never appear in public search or APIs.
+The admin panel uses the single administrator username `Administrator` with a configured password, and supports editorial posts and authenticated CSV/JSON result import/review/deletion. There is no public admin registration. Student results stay encrypted in D1 and never appear in public search or APIs.
 
 ## 1. Replace the exposed token
 
@@ -25,9 +25,9 @@ npm ci
 npm run cf:admin-hash
 ```
 
-Enter and confirm a strong password when prompted. Keep this password for signing into `/admin.html`. Copy the complete generated hash beginning with `pbkdf2-sha256$100000$`.
+Enter and confirm a strong password (at least 12 characters) when prompted. Sign into `/admin.html` with username `Administrator` and this password. Copy the complete generated hash beginning with `pbkdf2-sha256$100000$`.
 
-**The password is for the login screen; the hash is only for secret configuration.** No username or second password is required. Do not change the existing admin password unless the authorized admin explicitly replaces it.
+**The password is for the login screen; the hash is only for secret configuration.** The username is `Administrator`; no second password or public registration is used. Do not change the existing admin password unless the authorized admin explicitly replaces it.
 
 Generate the separate student-results encryption key once:
 
@@ -91,7 +91,7 @@ For **Pages**, create the `nounarchive` Pages project first with production bran
 At the deployed address:
 
 1. Open `/api/health`; it returns `{"ok":true,"database":"d1"}` when the D1 schema is complete, or HTTP 503 if a required migration has not been applied.
-2. Open `/admin.html` and enter the **original password**, not the hash.
+2. Open `/admin.html`, enter username `Administrator` and the **original password**, not the hash.
 3. Create a post titled “Admin deployment check” with at least 20 characters of article text. Save it as a **draft**.
 4. Refresh the admin page: the draft should remain. It must not appear in the public feed.
 5. Change visibility to **Published** and save. Open the public site: the post should appear under **Nounarchive**, with a working full article page.
@@ -112,7 +112,7 @@ Passing local tests confirms implementation behavior; this checklist confirms yo
 | Missing setting | Check `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, and the admin hash under `Admin_password_hash` (variable), `ADMIN_PASSWORD_HASH` (secret alias), or `CLOUDFLARE_ADMIN_PASSWORD_HASH` (legacy secret fallback). The workflow emits a setting-specific error annotation without exposing values. |
 | Invalid hash format | Regenerate with `cf:admin-hash`; store the entire output hash without quotes or whitespace. |
 | Admin says not configured | Confirm the final secret-install step succeeded on the same Worker/Pages project that serves the URL. |
-| Incorrect password | Use the authorized current password. Do not replace it unless the admin explicitly requests a change. |
+| Incorrect username or password | Use username `Administrator` and the authorized current password. Do not replace the password unless the admin explicitly requests a change. |
 | Too many attempts | Wait 15 minutes; repeated login failures trigger throttling. |
 | Database table missing | Inspect the migration step; apply migrations to the bound D1 instance. |
 | Private results import unavailable | Configure `STUDENT_RESULTS_ENCRYPTION_KEY` as the production secret; preserve its secure backup. |

@@ -26,13 +26,15 @@ test('publication homepage renders lead, metadata, filtering, bookmarks and pagi
  document.getElementById('clear').click();document.querySelector('[data-category=Admissions]').click();assert.equal(document.querySelectorAll('#cards .card').length,seed.items.filter(i=>i.category==='Admissions').length);search.value='not-a-real-headline';search.dispatchEvent(new window.Event('input'));assert.equal(document.querySelectorAll('#cards .card').length,0);assert.match(document.getElementById('cards').textContent,/No updates found/);
  }finally{dom.window.close();}
 });
-test('login screen omits setup instructions while preserving password login and editor',async()=>{
+test('login screen omits setup instructions and uses Administrator username with a password',async()=>{
  const dom=new JSDOM(await readFile('public/admin.html','utf8'));
  try{
  const login=dom.window.document.getElementById('login-panel');
  assert.equal(dom.window.document.querySelector('meta[name="robots"]')?.content,'noindex,nofollow');
  assert.doesNotMatch(login.textContent,/First time\?|npm run|ADMIN_PASSWORD|No default password/);
  assert.equal(login.querySelector('input[type=password]').required,true);
+ assert.equal(login.querySelector('#username').value,'Administrator');
+ assert.equal(login.querySelector('#username').autocomplete,'username');
  assert.ok(dom.window.document.getElementById('post-form'));
  assert.ok(dom.window.document.querySelector('link[href="/editorial.css"]'));
  }finally{dom.window.close();}

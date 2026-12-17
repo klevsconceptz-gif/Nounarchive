@@ -22,20 +22,20 @@ test('Node owner recovery is single-use, persists, revokes sessions and rate lim
  async function start(){const app=express();app.use(express.json());await installAdmin(app,store);const server=app.listen(0,'127.0.0.1');servers.push(server);await new Promise(r=>server.once('listening',r));return `http://127.0.0.1:${server.address().port}/api/admin`;}
  try{
  const base=await start();const request=(path,body,headers={})=>fetch(base+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1',...headers},...(body?{body:JSON.stringify(body)}:{})});
- const login=await request('/login',{password:'original-test-password'});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
+ const login=await request('/login',{username:'Administrator',password:'original-test-password'});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
  assert.equal((await request('/password-reset',{token,newPassword},{'X-Nounarchive-Admin':'0'})).status,403);
  assert.equal((await request('/password-reset',{token:randomToken(),newPassword})).status,400);
  assert.equal((await request('/password-reset',{token,newPassword:'short'})).status,400);
  const results=await Promise.all([request('/password-reset',{token,newPassword}),request('/password-reset',{token,newPassword})]);assert.deepEqual(results.map(r=>r.status).sort(),[200,400]);
  assert.equal((await request('/session',null,{Cookie:cookie})).status,401);
- assert.equal((await request('/login',{password:'original-test-password'})).status,401);
- const newLogin=await request('/login',{password:newPassword});assert.equal(newLogin.status,200);const newCookie=newLogin.headers.get('set-cookie').split(';')[0];
+ assert.equal((await request('/login',{username:'Administrator',password:'original-test-password'})).status,401);
+ const newLogin=await request('/login',{username:'Administrator',password:newPassword});assert.equal(newLogin.status,200);const newCookie=newLogin.headers.get('set-cookie').split(';')[0];
  assert.equal((await request('/session',null,{Cookie:newCookie})).status,200);
  assert.equal((await request('/password-reset',{token,newPassword:'another-test-password'})).status,400);
- const reloaded=await start();assert.equal((await fetch(reloaded+'/login',{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify({password:newPassword})})).status,200);
+ const reloaded=await start();assert.equal((await fetch(reloaded+'/login',{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify({username:'Administrator',password:newPassword})})).status,200);
  process.env.ADMIN_PASSWORD='operator-rotated-password';const rotated=await start();
- assert.equal((await fetch(rotated+'/login',{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify({password:'operator-rotated-password'})})).status,200);
- assert.equal((await fetch(rotated+'/login',{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify({password:newPassword})})).status,401);
+ assert.equal((await fetch(rotated+'/login',{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify({username:'Administrator',password:'operator-rotated-password'})})).status,200);
+ assert.equal((await fetch(rotated+'/login',{method:'POST',headers:{'Content-Type':'application/json','X-Nounarchive-Admin':'1'},body:JSON.stringify({username:'Administrator',password:newPassword})})).status,401);
  }finally{
  for(const server of servers)await new Promise(r=>server.close(r));store.close();
  for(const [key,value] of [['ADMIN_PASSWORD',previous.password],['ADMIN_RESET_TOKEN_HASH',previous.reset]])if(value===undefined)delete process.env[key];else process.env[key]=value;
